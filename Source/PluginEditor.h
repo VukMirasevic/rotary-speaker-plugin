@@ -1,0 +1,86 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "PluginProcessor.h"
+#include <array>
+#include <memory>
+
+class VintageRotaryLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPosProportional, float rotaryStartAngle,
+                          float rotaryEndAngle, juce::Slider& slider) override;
+
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float minSliderPos, float maxSliderPos,
+                          juce::Slider::SliderStyle style, juce::Slider& slider) override;
+
+    void drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown,
+                      int buttonX, int buttonY, int buttonW, int buttonH,
+                      juce::ComboBox& box) override;
+};
+
+class RotarySpeakerAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                          private juce::Timer
+{
+public:
+    explicit RotarySpeakerAudioProcessorEditor(RotarySpeakerAudioProcessor&);
+    ~RotarySpeakerAudioProcessorEditor() override;
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+
+    struct KnobSlot
+    {
+        juce::Slider slider;
+        juce::Label label;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    };
+
+    struct DrawbarSlot
+    {
+        juce::Slider slider;
+        juce::Label label;
+        juce::Label valueLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    };
+
+    void setupKnob(KnobSlot& slot, const juce::String& paramId, const juce::String& text,
+                   const juce::String& suffix = {});
+    void setupDrawbar(DrawbarSlot& slot, const juce::String& paramId, const juce::String& text,
+                      juce::Colour capColour);
+    void drawStageSmokeAndBeams(juce::Graphics& g, juce::Rectangle<float> area, float phase) const;
+    void drawSpeakerCabinetMotif(juce::Graphics& g, juce::Rectangle<float> area, float pulse,
+                                 juce::Colour coneAccent) const;
+    void draw3DPanel(juce::Graphics& g, juce::Rectangle<float> r, float corner,
+                     juce::Colour topCol, juce::Colour botCol, juce::Colour borderCol) const;
+    void drawJewelLight(juce::Graphics& g, float cx, float cy, float radius,
+                        juce::Colour glowColour, bool active) const;
+    void drawRotorMeter(juce::Graphics& g, juce::Rectangle<float> area, float angleRad,
+                        const juce::String& title, float hz, juce::Colour accent) const;
+
+    RotarySpeakerAudioProcessor& audioProcessor;
+    VintageRotaryLookAndFeel vintageLnf;
+
+    std::array<KnobSlot, 17> knobs;
+    std::array<DrawbarSlot, 5> drawbars;
+
+    juce::Rectangle<int> hammondSectionBounds;
+    juce::Rectangle<int> speakerMotifBounds;
+    float animPhase = 0.0f;
+
+    juce::Label placementLabel;
+    juce::ComboBox placementBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> placementAttachment;
+
+    juce::Label speedLabel;
+    juce::ComboBox speedBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RotarySpeakerAudioProcessorEditor)
+};

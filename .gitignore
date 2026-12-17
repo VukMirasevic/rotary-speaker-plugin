@@ -1,0 +1,5 @@
+build/
+installer-out/
+dmg-staging/
+*.dmg
+.DS_Store
