@@ -1,3 +1,6 @@
+#include <atomic>
+#include <map>
+#include <vector>
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -36,7 +39,15 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    juce::AudioProcessorValueTreeState apvts;
+    void armMidiLearn(const juce::String& paramId);
+void cancelMidiLearn();
+bool isMidiLearning() const { return midiLearnTarget.load() != nullptr; }
+juce::String getMidiLearnParamId() const;
+int getCcForParam(const juce::String& paramId) const;
+void setCcForParam(const juce::String& paramId, int ccNumber);
+static const std::vector<juce::String>& getAllControllableParamIds();
+
+juce::AudioProcessorValueTreeState apvts;
 
     std::atomic<float> uiHornAngle { 0.0f };
     std::atomic<float> uiDrumAngle { 0.0f };
@@ -44,6 +55,12 @@ public:
     std::atomic<float> uiDrumSpeed { 0.0f };
 
 private:
+void applyMidiMessages(const juce::MidiBuffer& midiMessages);
+std::atomic<juce::AudioProcessorParameter*> midiLearnTarget { nullptr };
+mutable juce::SpinLock ccLock;
+std::map<int, juce::String> ccToParam;
+std::map<juce::String, int> paramToCc;
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     juce::dsp::Oversampling<float> oversampler { 2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true };
@@ -115,5 +132,14 @@ private:
     float subFlipState = 1.0f;
     float prevMonoSample = 0.0f;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RotarySpeakerAudioProcessor)
+        void updateDemudderAndHighsFilters(float demudderAmt, float highsAmt, float envDb);
+std::array<juce::dsp::IIR::Filter<float>, 2> demudderFilter;
+std::array<juce::dsp::IIR::Filter<float>, 2> highsToneFilter;
+std::array<juce::dsp::StateVariableTPTFilter<float>, 2> mudDetectorBand;
+float mudEnvelope = 0.0f;
+float lastDemudderVal = -1.0f;
+float lastHighsVal = -1.0f;
+float lastDynCutDb = -999.0f;
+
+JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RotarySpeakerAudioProcessor)
 };

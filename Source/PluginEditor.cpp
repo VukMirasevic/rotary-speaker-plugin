@@ -163,6 +163,7 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     setupKnob(knobs[2],  "slow_hz",    "HORN SLOW",  " Hz");
     setupKnob(knobs[3],  "fast_hz",    "HORN FAST",  " Hz");
     setupKnob(knobs[4],  "drum_speed", "DRUM SPEED", " Hz");
+    setupKnob(knobs[17], "drum_slow",  "DRUM SLOW",  " Hz");
     setupKnob(knobs[5],  "horn_ramp",  "HORN RAMP",  " s");
     setupKnob(knobs[6],  "drum_ramp",  "DRUM RAMP",  " s");
     setupKnob(knobs[7],  "horn_mic",   "HORN MIC");
@@ -177,6 +178,8 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     setupKnob(knobs[14], "cab_tone",   "CAB TONE",   " Hz");
     setupKnob(knobs[15], "mix",        "MIX");
     setupKnob(knobs[16], "level",      "OUTPUT");
+    setupKnob(knobs[18], "demudder",   "DEMUDDER");
+    setupKnob(knobs[19], "highs_tone", "HIGHS / TONE");
 
     // Hammond Drawbars (16', 8', 4', 2 2/3', 2')
     setupDrawbar(drawbars[0], "db_16",   "16'",  juce::Colour(0xffb56b2a));
@@ -209,7 +212,7 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     speedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "speed_mode", speedBox);
 
-    setSize(1020, 610);
+    setSize(1020, 730);
     startTimerHz(30);
 }
 
@@ -498,7 +501,7 @@ void RotarySpeakerAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colour(0xffe6c295));
     g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    g.drawText("12AX7 TUBE  •  HAMMOND DRAWBARS  •  STAGE ROTOR", 92, 47, 305, 18, juce::Justification::centredLeft);
+    g.drawText("12AX7 TUBE  •  HAMMOND DRAWBARS  •  STAGE ROTOR", 74, 46, 360, 18, juce::Justification::centredLeft);
 
     drawRotorMeter(g, { 724.0f, 18.0f, 118.0f, 64.0f },
                    audioProcessor.uiHornAngle.load(), "HORN",
@@ -524,8 +527,8 @@ void RotarySpeakerAudioProcessorEditor::paint(juce::Graphics& g)
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         g.drawText("HAMMOND DRAWBAR SECTION",
                    static_cast<int>(hRect.getX() + 10.0f),
-                   static_cast<int>(hRect.getY() + 11.0f),
-                   static_cast<int>(hRect.getWidth() - 20.0f), 15,
+                   static_cast<int>(hRect.getY() + 13.0f),
+                   static_cast<int>(hRect.getWidth() - 20.0f), 16,
                    juce::Justification::centred);
     }
 
@@ -547,18 +550,17 @@ void RotarySpeakerAudioProcessorEditor::resized()
     speedLabel.setBounds(540, 24, 114, 14);
     speedBox.setBounds(540, 41, 114, 28);
 
-    auto area = getLocalBounds().reduced(48, 100);
-    const int topCols = 9;
-
+    auto area = getLocalBounds().reduced(28, 96);
+    const int topOrder[10] = { 0, 1, 2, 3, 4, 17, 5, 6, 7, 8 };
     auto topRow = area.removeFromTop(110);
     auto lowerArea = area.reduced(0, 4);
 
-    const int topW = topRow.getWidth() / topCols;
-    for (int i = 0; i < topCols; ++i)
+    const int topW = topRow.getWidth() / 10;
+    for (int idx : topOrder)
     {
-        auto cell = topRow.removeFromLeft(topW).reduced(3);
-        knobs[i].label.setBounds(cell.removeFromTop(17));
-        knobs[i].slider.setBounds(cell);
+        auto cell = topRow.removeFromLeft(topW).reduced(2);
+        knobs[idx].label.setBounds(cell.removeFromTop(17));
+        knobs[idx].slider.setBounds(cell);
     }
 
     // Generous Hammond Drawbar Section on the left with tall, easy-to-drag faders
@@ -605,6 +607,18 @@ void RotarySpeakerAudioProcessorEditor::resized()
         auto lblArea = cell.removeFromTop(16);
         slot.label.setBounds(lblArea);
         slot.slider.setBounds(cell.withTop(lblArea.getBottom() + 2));
+    }
+
+    auto extraRow = rightBot.removeFromTop(104);
+    const int extraIndices[2] = { 18, 19 };
+    const int extraW = extraRow.getWidth() / 2;
+    for (int idx : extraIndices)
+    {
+        auto cell = extraRow.removeFromLeft(extraW).reduced(6, 2);
+        auto& slot = knobs[static_cast<size_t>(idx)];
+        auto lblArea = cell.removeFromTop(15);
+        slot.label.setBounds(lblArea);
+        slot.slider.setBounds(cell.withTop(lblArea.getBottom() + 1));
     }
 
     speakerMotifBounds = rightBot.reduced(4, 4);

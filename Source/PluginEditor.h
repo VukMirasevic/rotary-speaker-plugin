@@ -67,7 +67,7 @@ private:
     RotarySpeakerAudioProcessor& audioProcessor;
     VintageRotaryLookAndFeel vintageLnf;
 
-    std::array<KnobSlot, 17> knobs;
+    std::array<KnobSlot, 20> knobs;
     std::array<DrawbarSlot, 5> drawbars;
 
     juce::Rectangle<int> hammondSectionBounds;

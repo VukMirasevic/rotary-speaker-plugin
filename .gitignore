@@ -1,5 +1,5 @@
 build/
-installer-out/
-dmg-staging/
-*.dmg
+*.component/
+*.vst3/
+*.dSYM/
 .DS_Store
