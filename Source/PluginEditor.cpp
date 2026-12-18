@@ -1,68 +1,186 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 #include <cmath>
+
+namespace
+{
+    // ---- Palette: midnight enamel, champagne gold, neon cyan --------------------------------
+    const juce::Colour kInk     (0xff04061f);
+    const juce::Colour kNavy    (0xff0a1146);
+    const juce::Colour kIndigo  (0xff1a2a86);
+    const juce::Colour kElectric(0xff3f7bff);
+    const juce::Colour kCyan    (0xff62e8ff);
+    const juce::Colour kIce     (0xffe3efff);
+    const juce::Colour kGold    (0xffeccf94);
+    const juce::Colour kGoldDeep(0xff8f6a3a);
+    const juce::Colour kHot     (0xffff5fa2);
+
+    constexpr float kPi = juce::MathConstants<float>::pi;
+
+    juce::FontOptions spaced(float size, float kerning)
+    {
+        return juce::FontOptions(size, juce::Font::bold).withKerningFactor(kerning);
+    }
+
+    // soft neon stroke: wide faint halo + tight halo + crisp core
+    void strokeGlow(juce::Graphics& g, const juce::Path& p, juce::Colour c, float w, float intensity)
+    {
+        using PST = juce::PathStrokeType;
+        g.setColour(c.withAlpha(0.10f * intensity));
+        g.strokePath(p, PST(w + 7.0f, PST::curved, PST::rounded));
+        g.setColour(c.withAlpha(0.20f * intensity));
+        g.strokePath(p, PST(w + 3.5f, PST::curved, PST::rounded));
+        g.setColour(c);
+        g.strokePath(p, PST(w, PST::curved, PST::rounded));
+    }
+
+    // concentric arcs (+ optional rays): the art-deco "fan" from the photo
+    void drawDecoFan(juce::Graphics& g, juce::Point<float> c, float rInner, float rOuter, int arcs,
+                     float a0, float a1, juce::Colour col, int rays = 0, float thick = 1.0f)
+    {
+        g.setColour(col);
+        for (int i = 0; i < arcs; ++i)
+        {
+            const float r = rInner + (rOuter - rInner) * static_cast<float>(i) / static_cast<float>(std::max(1, arcs - 1));
+            juce::Path p;
+            p.addCentredArc(c.x, c.y, r, r, 0.0f, a0, a1, true);
+            g.strokePath(p, juce::PathStrokeType(thick));
+        }
+        for (int k = 0; k < rays; ++k)
+        {
+            const float a = a0 + (a1 - a0) * static_cast<float>(k) / static_cast<float>(std::max(1, rays - 1));
+            g.drawLine(c.x + rInner * std::sin(a), c.y - rInner * std::cos(a),
+                       c.x + rOuter * std::sin(a), c.y - rOuter * std::cos(a), thick);
+        }
+    }
+}
+
+// ================================================================================================
+//  Look & feel
+// ================================================================================================
+VintageRotaryLookAndFeel::VintageRotaryLookAndFeel()
+{
+    setColour(juce::ComboBox::textColourId, kIce);
+    setColour(juce::ComboBox::arrowColourId, kCyan);
+    setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xf2070c3a));
+    setColour(juce::PopupMenu::textColourId, kIce);
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xff2b44c9));
+    setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour(juce::Slider::textBoxHighlightColourId, kElectric.withAlpha(0.5f));
+}
+
+juce::Font VintageRotaryLookAndFeel::getComboBoxFont(juce::ComboBox&)
+{
+    return juce::Font(spaced(11.5f, 0.10f));
+}
+
+juce::Font VintageRotaryLookAndFeel::getPopupMenuFont()
+{
+    return juce::Font(spaced(12.0f, 0.08f));
+}
 
 void VintageRotaryLookAndFeel::drawRotarySlider(
     juce::Graphics& g, int x, int y, int width, int height,
-    float sliderPosProportional, float rotaryStartAngle,
-    float rotaryEndAngle, juce::Slider&)
+    float pos, float a0, float a1, juce::Slider& slider)
 {
     auto bounds = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
-                                        static_cast<float>(width), static_cast<float>(height)).reduced(3.0f);
+                                        static_cast<float>(width), static_cast<float>(height)).reduced(2.0f);
     const float radius = std::min(bounds.getWidth(), bounds.getHeight()) * 0.5f;
-    if (radius <= 4.0f) return;
+    if (radius <= 6.0f) return;
 
-    const auto centre = bounds.getCentre();
-    const float knobRadius = radius * 0.72f;
-    const float arcRadius = radius * 0.90f;
-    const float angle = rotaryStartAngle + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
+    const auto c = bounds.getCentre();
+    const bool hot = slider.isMouseOverOrDragging();
+    const float arcR  = radius * 0.78f;
+    const float knobR = radius * 0.60f;
+    const float angle = a0 + pos * (a1 - a0);
 
-    g.setColour(juce::Colour(0xa6090605));
-    g.fillEllipse(centre.x - arcRadius - 2.0f, centre.y - arcRadius - 2.0f,
-                  (arcRadius + 2.0f) * 2.0f, (arcRadius + 2.0f) * 2.0f);
-
-    juce::Path trackArc;
-    trackArc.addCentredArc(centre.x, centre.y, arcRadius, arcRadius,
-                         0.0f, rotaryStartAngle, rotaryEndAngle, true);
-    g.setColour(juce::Colour(0x66e6be8a));
-    g.strokePath(trackArc, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    if (sliderPosProportional > 0.005f)
+    // dark glass well
     {
-        juce::Path valueArc;
-        valueArc.addCentredArc(centre.x, centre.y, arcRadius, arcRadius,
-                             0.0f, rotaryStartAngle, angle, true);
-        g.setColour(juce::Colour(0xffffb74d));
-        g.strokePath(valueArc, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        juce::ColourGradient well(kInk.withAlpha(0.15f), c.x, c.y, kInk.withAlpha(0.80f), c.x, c.y + radius, true);
+        g.setGradientFill(well);
+        g.fillEllipse(c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f);
+        g.setColour(kIce.withAlpha(hot ? 0.22f : 0.10f));
+        g.drawEllipse(c.x - radius + 0.5f, c.y - radius + 0.5f, radius * 2.0f - 1.0f, radius * 2.0f - 1.0f, 1.0f);
     }
 
-    g.setColour(juce::Colour(0xc8050302));
-    g.fillEllipse(centre.x - knobRadius + 1.5f, centre.y - knobRadius + 5.0f,
-                  knobRadius * 2.0f, knobRadius * 2.0f);
+    // deco tick crown
+    constexpr int nTicks = 25;
+    for (int i = 0; i < nTicks; ++i)
+    {
+        const float t = static_cast<float>(i) / static_cast<float>(nTicks - 1);
+        const float ang = a0 + t * (a1 - a0);
+        const bool major = (i % 6 == 0);
+        const float r0 = arcR + 2.2f;
+        const float r1 = r0 + radius * (major ? 0.11f : 0.06f);
+        const bool lit = t <= pos + 0.001f && pos > 0.005f;
+        g.setColour(lit ? kCyan.withAlpha(major ? 1.0f : 0.75f) : kIce.withAlpha(major ? 0.42f : 0.20f));
+        g.drawLine(c.x + r0 * std::sin(ang), c.y - r0 * std::cos(ang),
+                   c.x + r1 * std::sin(ang), c.y - r1 * std::cos(ang), major ? 1.5f : 1.0f);
+    }
 
-    juce::ColourGradient capGrad(juce::Colour(0xff52453a), centre.x - knobRadius * 0.45f, centre.y - knobRadius * 0.55f,
-                              juce::Colour(0xff14100d), centre.x + knobRadius * 0.55f, centre.y + knobRadius * 0.65f, false);
-    capGrad.addColour(0.45, juce::Colour(0xff2e251e));
-    g.setGradientFill(capGrad);
-    g.fillEllipse(centre.x - knobRadius, centre.y - knobRadius, knobRadius * 2.0f, knobRadius * 2.0f);
+    // track + glowing value arc
+    juce::Path track;
+    track.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, a0, a1, true);
+    g.setColour(kIce.withAlpha(0.16f));
+    g.strokePath(track, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    g.setColour(juce::Colour(0x44ffe8c2));
-    g.drawEllipse(centre.x - knobRadius * 0.80f, centre.y - knobRadius * 0.80f,
-                  knobRadius * 1.60f, knobRadius * 1.60f, 1.0f);
+    if (pos > 0.005f)
+    {
+        juce::Path val;
+        val.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, a0, angle, true);
+        strokeGlow(g, val, kCyan, 2.6f, hot ? 1.7f : 1.0f);
+    }
 
-    juce::ColourGradient rimGrad(juce::Colour(0xffffd17a), centre.x, centre.y - knobRadius,
-                              juce::Colour(0xff8c5e32), centre.x, centre.y + knobRadius, false);
-    g.setGradientFill(rimGrad);
-    g.drawEllipse(centre.x - knobRadius + 0.5f, centre.y - knobRadius + 0.5f,
-                  knobRadius * 2.0f - 1.0f, knobRadius * 2.0f - 1.0f, 1.7f);
+    // cap: soft shadow, enamel body, brushed rings
+    g.setColour(juce::Colours::black.withAlpha(0.28f));
+    g.fillEllipse(c.x - knobR - 2.0f, c.y - knobR + 2.0f, (knobR + 2.0f) * 2.0f, (knobR + 2.0f) * 2.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillEllipse(c.x - knobR + 0.5f, c.y - knobR + 3.5f, knobR * 2.0f, knobR * 2.0f);
 
+    juce::ColourGradient body(juce::Colour(0xff4d63d6), c.x - knobR * 0.40f, c.y - knobR * 0.55f,
+                              juce::Colour(0xff050929), c.x + knobR * 0.45f, c.y + knobR * 0.85f, true);
+    body.addColour(0.55, juce::Colour(0xff1b2a82));
+    g.setGradientFill(body);
+    g.fillEllipse(c.x - knobR, c.y - knobR, knobR * 2.0f, knobR * 2.0f);
+
+    g.setColour(kIce.withAlpha(0.06f));
+    for (int k = 1; k <= 5; ++k)
+    {
+        const float rr = knobR * (0.28f + 0.14f * static_cast<float>(k));
+        g.drawEllipse(c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f, 0.8f);
+    }
+
+    // inner enamel face with a little deco fan engraved on it
+    {
+        const float fr = knobR * 0.60f;
+        juce::ColourGradient face(juce::Colour(0xff10185a), c.x, c.y - fr, juce::Colour(0xff060a30), c.x, c.y + fr, false);
+        g.setGradientFill(face);
+        g.fillEllipse(c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
+        g.setColour(kGold.withAlpha(0.35f));
+        g.drawEllipse(c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f, 0.8f);
+    }
+
+    // champagne rim
+    juce::ColourGradient rim(kGold, c.x, c.y - knobR, kGoldDeep, c.x, c.y + knobR, false);
+    g.setGradientFill(rim);
+    g.drawEllipse(c.x - knobR + 0.5f, c.y - knobR + 0.5f, knobR * 2.0f - 1.0f, knobR * 2.0f - 1.0f, 1.6f);
+
+    // specular glint
+    juce::Path spec;
+    spec.addCentredArc(c.x, c.y, knobR * 0.86f, knobR * 0.86f, 0.0f, -2.1f, -0.7f, true);
+    g.setColour(juce::Colours::white.withAlpha(0.30f));
+    g.strokePath(spec, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    // neon pointer
     juce::Path pointer;
-    const float innerR = knobRadius * 0.22f;
-    const float outerR = knobRadius * 0.85f;
-    pointer.startNewSubPath(centre.x + innerR * std::sin(angle), centre.y - innerR * std::cos(angle));
-    pointer.lineTo(centre.x + outerR * std::sin(angle), centre.y - outerR * std::cos(angle));
-
-    g.setColour(juce::Colour(0xfffff8eb));
-    g.strokePath(pointer, juce::PathStrokeType(2.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    const float innerR = knobR * 0.26f;
+    const float outerR = knobR * 0.86f;
+    pointer.startNewSubPath(c.x + innerR * std::sin(angle), c.y - innerR * std::cos(angle));
+    pointer.lineTo(c.x + outerR * std::sin(angle), c.y - outerR * std::cos(angle));
+    g.setColour(kCyan.withAlpha(0.30f));
+    g.strokePath(pointer, juce::PathStrokeType(5.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(juce::Colour(0xfff2fdff));
+    g.strokePath(pointer, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void VintageRotaryLookAndFeel::drawLinearSlider(
@@ -72,92 +190,128 @@ void VintageRotaryLookAndFeel::drawLinearSlider(
 {
     auto bounds = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
                                         static_cast<float>(width), static_cast<float>(height));
+    const bool hot = slider.isMouseOverOrDragging();
     const float trackX = bounds.getCentreX();
     const float topY = bounds.getY() + 8.0f;
     const float botY = bounds.getBottom() - 8.0f;
     const float span = std::max(12.0f, botY - topY);
     const float clampedY = juce::jlimit(topY, botY, sliderPos);
+    const juce::Colour capCol = slider.findColour(juce::Slider::thumbColourId);
 
-    // Wide recessed drawbar channel so dragging feels tactile and clear
+    // recessed glass channel
     const float grooveW = std::min(14.0f, bounds.getWidth() * 0.44f);
-    g.setColour(juce::Colour(0xd90b0806));
-    g.fillRoundedRectangle(trackX - grooveW * 0.5f, topY, grooveW, span, 4.0f);
-    g.setColour(juce::Colour(0x44e6be8a));
-    g.drawRoundedRectangle(trackX - grooveW * 0.5f, topY, grooveW, span, 4.0f, 1.0f);
+    juce::Rectangle<float> groove(trackX - grooveW * 0.5f, topY, grooveW, span);
+    juce::ColourGradient chan(kInk.withAlpha(0.92f), groove.getX(), 0.0f, juce::Colour(0xff0c1550).withAlpha(0.85f), groove.getRight(), 0.0f, false);
+    g.setGradientFill(chan);
+    g.fillRoundedRectangle(groove, 5.0f);
+    g.setColour(kIce.withAlpha(hot ? 0.40f : 0.22f));
+    g.drawRoundedRectangle(groove, 5.0f, 1.0f);
 
-    // Subtle harmonic tick marks along the fader travel
-    g.setColour(juce::Colour(0x38ffe8c2));
-    for (int t = 1; t < 4; ++t)
+    // tick marks
+    for (int t = 0; t <= 4; ++t)
     {
         const float ty = topY + span * (static_cast<float>(t) / 4.0f);
-        g.drawHorizontalLine(static_cast<int>(ty), trackX - grooveW * 0.85f, trackX - grooveW * 0.55f);
-        g.drawHorizontalLine(static_cast<int>(ty), trackX + grooveW * 0.55f, trackX + grooveW * 0.85f);
+        const bool major = (t == 0 || t == 4);
+        g.setColour(kGold.withAlpha(major ? 0.65f : 0.35f));
+        const float len = major ? grooveW * 0.50f : grooveW * 0.30f;
+        g.drawHorizontalLine(static_cast<int>(ty), trackX - grooveW * 0.60f - len, trackX - grooveW * 0.60f);
+        g.drawHorizontalLine(static_cast<int>(ty), trackX + grooveW * 0.60f, trackX + grooveW * 0.60f + len);
     }
 
-    // Glowing drawbar column from current position down to bottom
-    const juce::Colour capCol = slider.findColour(juce::Slider::thumbColourId);
+    // glowing column from handle down
     const float fillH = std::max(0.0f, botY - clampedY);
     if (fillH > 1.0f)
     {
-        juce::ColourGradient fillGrad(capCol.withAlpha(0.72f), trackX, clampedY,
-                                      capCol.withAlpha(0.22f), trackX, botY, false);
+        juce::Rectangle<float> col(trackX - (grooveW * 0.5f - 2.0f), clampedY,
+                                   std::max(4.0f, grooveW - 4.0f), fillH);
+        g.setColour(capCol.withAlpha(0.14f));
+        g.fillRoundedRectangle(col.expanded(3.0f, 0.0f), 5.0f);
+        juce::ColourGradient fillGrad(capCol.withAlpha(0.95f), trackX, clampedY,
+                                      capCol.withAlpha(0.18f), trackX, botY, false);
         g.setGradientFill(fillGrad);
-        g.fillRoundedRectangle(trackX - (grooveW * 0.5f - 2.0f), clampedY,
-                               std::max(4.0f, grooveW - 4.0f), fillH, 3.0f);
+        g.fillRoundedRectangle(col, 3.0f);
     }
 
-    // Large chunky 3D drawbar handle cap
-    const float capW = std::min(28.0f, bounds.getWidth() - 6.0f);
-    const float capH = 14.0f;
-    g.setColour(juce::Colour(0xc8000000));
-    g.fillRoundedRectangle(trackX - capW * 0.5f, clampedY - capH * 0.5f + 2.5f, capW, capH, 3.0f);
+    // enamel + champagne drawbar handle
+    const float capW = std::min(30.0f, bounds.getWidth() - 6.0f);
+    const float capH = 16.0f;
+    juce::Rectangle<float> cap(trackX - capW * 0.5f, clampedY - capH * 0.5f, capW, capH);
 
-    juce::ColourGradient paddleGrad(capCol.brighter(0.35f), trackX, clampedY - capH * 0.5f,
-                                    capCol.darker(0.40f), trackX, clampedY + capH * 0.5f, false);
-    g.setGradientFill(paddleGrad);
-    g.fillRoundedRectangle(trackX - capW * 0.5f, clampedY - capH * 0.5f, capW, capH, 3.0f);
+    if (hot)
+    {
+        g.setColour(capCol.withAlpha(0.22f));
+        g.fillRoundedRectangle(cap.expanded(4.0f), 6.0f);
+    }
+    g.setColour(juce::Colours::black.withAlpha(0.60f));
+    g.fillRoundedRectangle(cap.translated(0.0f, 3.0f), 4.0f);
 
-    // Center grip line on drawbar paddle
-    g.setColour(juce::Colour(0xe6fff8eb));
-    g.drawHorizontalLine(static_cast<int>(clampedY), trackX - capW * 0.34f, trackX + capW * 0.34f);
+    juce::ColourGradient paddle(capCol.brighter(0.45f), 0.0f, cap.getY(), capCol.darker(0.55f), 0.0f, cap.getBottom(), false);
+    g.setGradientFill(paddle);
+    g.fillRoundedRectangle(cap, 4.0f);
 
-    g.setColour(juce::Colour(0x99ffe5b4));
-    g.drawRoundedRectangle(trackX - capW * 0.5f + 0.5f, clampedY - capH * 0.5f + 0.5f,
-                           capW - 1.0f, capH - 1.0f, 3.0f, 1.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.35f));
+    for (int k = -1; k <= 1; ++k)
+        g.drawHorizontalLine(static_cast<int>(cap.getCentreY() + static_cast<float>(k) * 3.0f), cap.getX() + 6.0f, cap.getRight() - 6.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.45f));
+    g.drawHorizontalLine(static_cast<int>(cap.getY() + 2.0f), cap.getX() + 5.0f, cap.getRight() - 5.0f);
+
+    juce::ColourGradient edge(kGold, 0.0f, cap.getY(), kGoldDeep, 0.0f, cap.getBottom(), false);
+    g.setGradientFill(edge);
+    g.drawRoundedRectangle(cap.reduced(0.5f), 4.0f, 1.2f);
 }
 
 void VintageRotaryLookAndFeel::drawComboBox(
-    juce::Graphics& g, int width, int height, bool,
-    int, int, int, int, juce::ComboBox&)
+    juce::Graphics& g, int width, int height, bool isDown,
+    int, int, int, int, juce::ComboBox& box)
 {
-    auto bounds = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)).reduced(0.5f);
-    juce::ColourGradient boxGrad(juce::Colour(0xff382d24), 0.0f, 0.0f,
-                                 juce::Colour(0xff191410), 0.0f, bounds.getHeight(), false);
-    g.setGradientFill(boxGrad);
-    g.fillRoundedRectangle(bounds, 5.0f);
+    auto b = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)).reduced(0.5f);
+    const float corner = b.getHeight() * 0.5f;
+    const bool hot = box.isMouseOver(true) || isDown;
 
-    g.setColour(juce::Colour(0x44fff0d4));
-    g.drawHorizontalLine(1, 5.0f, bounds.getWidth() - 5.0f);
+    juce::ColourGradient fill(juce::Colour(0xff25379f).withAlpha(0.85f), 0.0f, b.getY(),
+                              juce::Colour(0xff070c3a).withAlpha(0.92f), 0.0f, b.getBottom(), false);
+    g.setGradientFill(fill);
+    g.fillRoundedRectangle(b, corner);
 
-    g.setColour(juce::Colour(0xffd4a373));
-    g.drawRoundedRectangle(bounds, 5.0f, 1.3f);
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawHorizontalLine(2, b.getX() + corner * 0.8f, b.getRight() - corner * 0.8f);
 
-    const float arrowX = bounds.getRight() - 14.0f;
-    const float arrowY = bounds.getCentreY();
+    juce::ColourGradient edge(kGold, 0.0f, b.getY(), kGoldDeep, 0.0f, b.getBottom(), false);
+    g.setGradientFill(edge);
+    g.drawRoundedRectangle(b, corner, hot ? 1.8f : 1.2f);
+
+    const float ax = b.getRight() - corner * 0.9f - 2.0f;
+    const float ay = b.getCentreY();
     juce::Path chevron;
-    chevron.startNewSubPath(arrowX - 4.0f, arrowY - 2.0f);
-    chevron.lineTo(arrowX, arrowY + 2.5f);
-    chevron.lineTo(arrowX + 4.0f, arrowY - 2.0f);
-    g.setColour(juce::Colour(0xffffb74d));
-    g.strokePath(chevron, juce::PathStrokeType(1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    chevron.startNewSubPath(ax - 4.0f, ay - 2.0f);
+    chevron.lineTo(ax, ay + 2.5f);
+    chevron.lineTo(ax + 4.0f, ay - 2.0f);
+    strokeGlow(g, chevron, kCyan, 1.7f, hot ? 1.6f : 0.8f);
 }
 
+// ================================================================================================
+//  Editor
+// ================================================================================================
 RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeakerAudioProcessor& p)
     : AudioProcessorEditor(&p), audioProcessor(p)
 {
     setLookAndFeel(&vintageLnf);
 
-    // Row 1 (9 knobs)
+    // Background photo + a soft pre-blurred copy used as the "frosted glass" behind panels
+    bgImage = juce::ImageCache::getFromMemory(BinaryData::background_jpg, BinaryData::background_jpgSize);
+    if (bgImage.isValid())
+    {
+        auto small = bgImage.rescaled(std::max(8, bgImage.getWidth() / 10), std::max(8, bgImage.getHeight() / 10),
+                                      juce::Graphics::highResamplingQuality)
+                            .convertedToFormat(juce::Image::ARGB);
+        juce::Image blurred(juce::Image::ARGB, small.getWidth(), small.getHeight(), true);
+        juce::ImageConvolutionKernel kernel(5);
+        kernel.createGaussianBlur(1.8f);
+        kernel.applyToImage(blurred, small, blurred.getBounds());
+        bgBlur = blurred;
+    }
+
+    // Row 1 (10 knobs)
     setupKnob(knobs[0],  "drive",      "TUBE DRIVE");
     setupKnob(knobs[1],  "dirt",       "DIRTY BIAS");
     setupKnob(knobs[2],  "slow_hz",    "HORN SLOW",  " Hz");
@@ -169,7 +323,7 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     setupKnob(knobs[7],  "horn_mic",   "HORN MIC");
     setupKnob(knobs[8],  "drum_mic",   "DRUM MIC");
 
-    // Row 2 (8 knobs) — knobs[9] is HAMMOND VOICE inside the separated Hammond section
+    // Row 2 — knobs[9] is HAMMOND VOICE inside the separated Hammond section
     setupKnob(knobs[9],  "organ",      "HAMMOND VOICE");
     setupKnob(knobs[10], "xover",      "CROSSOVER",  " Hz");
     setupKnob(knobs[11], "doppler",    "DOPPLER");
@@ -182,32 +336,32 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     setupKnob(knobs[19], "highs_tone", "HIGHS / TONE");
 
     // Hammond Drawbars (16', 8', 4', 2 2/3', 2')
-    setupDrawbar(drawbars[0], "db_16",   "16'",  juce::Colour(0xffb56b2a));
-    setupDrawbar(drawbars[1], "db_8",    "8'",   juce::Colour(0xffb56b2a));
-    setupDrawbar(drawbars[2], "db_4",    "4'",   juce::Colour(0xfff7ebd7));
-    setupDrawbar(drawbars[3], "db_2_23", "2⅔'",  juce::Colour(0xfff7ebd7));
-    setupDrawbar(drawbars[4], "db_2",    "2'",   juce::Colour(0xff7cd4ff));
+    setupDrawbar(drawbars[0], "db_16",   "16'",  juce::Colour(0xffe3a94f));
+    setupDrawbar(drawbars[1], "db_8",    "8'",   juce::Colour(0xffe3a94f));
+    setupDrawbar(drawbars[2], "db_4",    "4'",   juce::Colour(0xffe9f2ff));
+    setupDrawbar(drawbars[3], "db_2_23", juce::String::fromUTF8("2\xe2\x85\x94'"),  juce::Colour(0xffe9f2ff));
+    setupDrawbar(drawbars[4], "db_2",    "2'",   kCyan);
 
     placementLabel.setText("PLACEMENT", juce::dontSendNotification);
     placementLabel.setJustificationType(juce::Justification::centredLeft);
-    placementLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    placementLabel.setColour(juce::Label::textColourId, juce::Colour(0xfff2e2c8));
+    placementLabel.setFont(spaced(9.5f, 0.14f));
+    placementLabel.setColour(juce::Label::textColourId, kGold);
     addAndMakeVisible(placementLabel);
 
     placementBox.addItemList({ "PRE AMP", "POST AMP" }, 1);
-    placementBox.setColour(juce::ComboBox::textColourId, juce::Colour(0xfffff6e5));
+    placementBox.setColour(juce::ComboBox::textColourId, kIce);
     addAndMakeVisible(placementBox);
     placementAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "placement", placementBox);
 
     speedLabel.setText("ROTOR MODE", juce::dontSendNotification);
     speedLabel.setJustificationType(juce::Justification::centredLeft);
-    speedLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    speedLabel.setColour(juce::Label::textColourId, juce::Colour(0xfff2e2c8));
+    speedLabel.setFont(spaced(9.5f, 0.14f));
+    speedLabel.setColour(juce::Label::textColourId, kGold);
     addAndMakeVisible(speedLabel);
 
     speedBox.addItemList({ "SLOW", "FAST", "BRAKE" }, 1);
-    speedBox.setColour(juce::ComboBox::textColourId, juce::Colour(0xfffff6e5));
+    speedBox.setColour(juce::ComboBox::textColourId, kIce);
     addAndMakeVisible(speedBox);
     speedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "speed_mode", speedBox);
@@ -243,15 +397,15 @@ void RotarySpeakerAudioProcessorEditor::setupKnob(KnobSlot& slot, const juce::St
     slot.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 17);
     if (suffix.isNotEmpty())
         slot.slider.setTextValueSuffix(suffix);
-    slot.slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xfffff6e5));
-    slot.slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xd9120d0a));
-    slot.slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0x77d4a373));
+    slot.slider.setColour(juce::Slider::textBoxTextColourId, kIce);
+    slot.slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xb3050a2c));
+    slot.slider.setColour(juce::Slider::textBoxOutlineColourId, kCyan.withAlpha(0.28f));
     addAndMakeVisible(slot.slider);
 
     slot.label.setText(text, juce::dontSendNotification);
     slot.label.setJustificationType(juce::Justification::centred);
-    slot.label.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    slot.label.setColour(juce::Label::textColourId, juce::Colour(0xfff2e2c8));
+    slot.label.setFont(spaced(9.5f, 0.10f));
+    slot.label.setColour(juce::Label::textColourId, kIce.withAlpha(0.92f));
     addAndMakeVisible(slot.label);
 
     slot.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -269,13 +423,13 @@ void RotarySpeakerAudioProcessorEditor::setupDrawbar(DrawbarSlot& slot, const ju
 
     slot.label.setText(text, juce::dontSendNotification);
     slot.label.setJustificationType(juce::Justification::centred);
-    slot.label.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    slot.label.setColour(juce::Label::textColourId, juce::Colour(0xffffe2b5));
+    slot.label.setFont(spaced(11.0f, 0.06f));
+    slot.label.setColour(juce::Label::textColourId, kGold);
     addAndMakeVisible(slot.label);
 
     slot.valueLabel.setText("0%", juce::dontSendNotification);
     slot.valueLabel.setJustificationType(juce::Justification::centred);
-    slot.valueLabel.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    slot.valueLabel.setFont(spaced(9.5f, 0.04f));
     slot.valueLabel.setColour(juce::Label::textColourId, capColour.brighter(0.25f));
     addAndMakeVisible(slot.valueLabel);
 
@@ -283,101 +437,237 @@ void RotarySpeakerAudioProcessorEditor::setupDrawbar(DrawbarSlot& slot, const ju
         audioProcessor.apvts, paramId, slot.slider);
 }
 
-void RotarySpeakerAudioProcessorEditor::drawStageSmokeAndBeams(
-    juce::Graphics& g, juce::Rectangle<float> area, float phase) const
+// ------------------------------------------------------------------------------------------------
+//  Static artwork
+// ------------------------------------------------------------------------------------------------
+void RotarySpeakerAudioProcessorEditor::drawGlassPanel(
+    juce::Graphics& g, juce::Rectangle<float> r, float corner,
+    juce::Colour tint, float tintAlpha, juce::Colour border) const
 {
-    // Angled stage light beams from top-left (amber-gold) and top-right (stage crimson & cyan)
-    juce::Path leftBeam;
-    const float lStartX = area.getX() + area.getWidth() * 0.16f + std::sin(phase * 0.6f) * 18.0f;
-    leftBeam.startNewSubPath(lStartX, area.getY());
-    leftBeam.lineTo(lStartX + 44.0f, area.getY());
-    leftBeam.lineTo(area.getX() + area.getWidth() * 0.48f, area.getBottom());
-    leftBeam.lineTo(area.getX() + area.getWidth() * 0.05f, area.getBottom());
-    leftBeam.closeSubPath();
+    juce::Path p;
+    p.addRoundedRectangle(r, corner);
 
-    juce::ColourGradient leftBeamGrad(juce::Colour(0x34ffaa33), lStartX + 20.0f, area.getY(),
-                                      juce::Colour(0x00ffaa33), area.getX() + area.getWidth() * 0.25f, area.getBottom(), false);
-    g.setGradientFill(leftBeamGrad);
-    g.fillPath(leftBeam);
+    juce::DropShadow(juce::Colour(0xdd000010), 16, { 0, 6 }).drawForPath(g, p);
 
-    juce::Path rightBeam;
-    const float rStartX = area.getX() + area.getWidth() * 0.78f + std::cos(phase * 0.5f) * 20.0f;
-    rightBeam.startNewSubPath(rStartX - 24.0f, area.getY());
-    rightBeam.lineTo(rStartX + 24.0f, area.getY());
-    rightBeam.lineTo(area.getX() + area.getWidth() * 0.96f, area.getBottom());
-    rightBeam.lineTo(area.getX() + area.getWidth() * 0.58f, area.getBottom());
-    rightBeam.closeSubPath();
-
-    juce::ColourGradient rightBeamGrad(juce::Colour(0x28ff4d6d), rStartX, area.getY(),
-                                       juce::Colour(0x0038bdf8), area.getX() + area.getWidth() * 0.78f, area.getBottom(), false);
-    g.setGradientFill(rightBeamGrad);
-    g.fillPath(rightBeam);
-
-    // Drifting stage smoke / haze puffs
-    const float puffX1 = area.getX() + area.getWidth() * 0.28f + std::sin(phase * 0.8f) * 38.0f;
-    const float puffY1 = area.getY() + area.getHeight() * 0.62f + std::cos(phase * 0.6f) * 10.0f;
-    juce::ColourGradient smoke1(juce::Colour(0x24ead8c0), puffX1, puffY1,
-                              juce::Colour(0x00ead8c0), puffX1 + 135.0f, puffY1, true);
-    g.setGradientFill(smoke1);
-    g.fillEllipse(puffX1 - 135.0f, puffY1 - 68.0f, 270.0f, 136.0f);
-
-    const float puffX2 = area.getX() + area.getWidth() * 0.68f + std::cos(phase * 0.7f) * 42.0f;
-    const float puffY2 = area.getY() + area.getHeight() * 0.54f + std::sin(phase * 0.9f) * 12.0f;
-    juce::ColourGradient smoke2(juce::Colour(0x1fd8c3a5), puffX2, puffY2,
-                              juce::Colour(0x00d8c3a5), puffX2 + 150.0f, puffY2, true);
-    g.setGradientFill(smoke2);
-    g.fillEllipse(puffX2 - 150.0f, puffY2 - 74.0f, 300.0f, 148.0f);
-}
-
-void RotarySpeakerAudioProcessorEditor::drawSpeakerCabinetMotif(
-    juce::Graphics& g, juce::Rectangle<float> area, float pulse, juce::Colour coneAccent) const
-{
-    draw3DPanel(g, area, 8.0f, juce::Colour(0xff271f1a), juce::Colour(0xff14100d), juce::Colour(0x88d4a373));
-
-    const float r = std::min(area.getWidth() * 0.34f, area.getHeight() * 0.38f);
-    const float cx = area.getCentreX();
-    const float cy = area.getCentreY() + 6.0f;
-
-    // Speaker outer surround & ribs
-    g.setColour(juce::Colour(0xff110d0b));
-    g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-
-    for (int ring = 1; ring <= 3; ++ring)
     {
-        const float rr = r * (0.32f + static_cast<float>(ring) * 0.21f);
-        g.setColour(juce::Colour(0x38d4a373));
-        g.drawEllipse(cx - rr, cy - rr, rr * 2.0f, rr * 2.0f, 1.0f);
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(p);
+
+        if (gradedBg.isValid())
+        {
+            // the graded photo, kept sharp so the deco pattern shows through the glass ...
+            g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            g.drawImage(gradedBg, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
+            // ... plus a soft frosted layer to calm it down behind the controls
+            if (bgBlur.isValid())
+            {
+                g.setOpacity(0.22f);
+                g.drawImage(bgBlur, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
+            }
+        }
+        g.setColour(tint.withAlpha(tintAlpha));
+        g.fillRect(r);
+
+        juce::ColourGradient sheen(juce::Colours::white.withAlpha(0.10f), 0.0f, r.getY(),
+                                   juce::Colours::white.withAlpha(0.0f), 0.0f, r.getY() + r.getHeight() * 0.45f, false);
+        g.setGradientFill(sheen);
+        g.fillRect(r);
+
+        juce::ColourGradient shade(kInk.withAlpha(0.0f), 0.0f, r.getY() + r.getHeight() * 0.55f,
+                                   kInk.withAlpha(0.38f), 0.0f, r.getBottom(), false);
+        g.setGradientFill(shade);
+        g.fillRect(r);
     }
 
-    // Pulsing speaker voice-coil / dust-cap glow
-    const float capR = r * (0.28f + 0.04f * std::sin(pulse));
-    juce::ColourGradient capGrad(coneAccent.brighter(0.35f), cx - capR * 0.3f, cy - capR * 0.3f,
-                                 coneAccent.darker(0.45f), cx + capR * 0.4f, cy + capR * 0.4f, false);
-    g.setGradientFill(capGrad);
-    g.fillEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
+    juce::ColourGradient edge(border.withAlpha(0.95f), 0.0f, r.getY(), border.withAlpha(0.28f), 0.0f, r.getBottom(), false);
+    g.setGradientFill(edge);
+    g.drawRoundedRectangle(r, corner, 1.3f);
 
-    g.setColour(juce::Colour(0xffffcf87));
-    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.drawText("ROTARY CABINET", static_cast<int>(area.getX() + 6.0f), static_cast<int>(area.getY() + 6.0f),
-               static_cast<int>(area.getWidth() - 12.0f), 14, juce::Justification::centred);
+    g.setColour(juce::Colours::white.withAlpha(0.09f));
+    g.drawRoundedRectangle(r.reduced(2.0f), std::max(1.0f, corner - 2.0f), 1.0f);
 }
 
-void RotarySpeakerAudioProcessorEditor::draw3DPanel(
-    juce::Graphics& g, juce::Rectangle<float> r, float corner,
-    juce::Colour topCol, juce::Colour botCol, juce::Colour borderCol) const
+void RotarySpeakerAudioProcessorEditor::drawDecoCheek(juce::Graphics& g, juce::Rectangle<float> c, bool isLeft) const
 {
-    g.setColour(juce::Colour(0x99060403));
-    g.fillRoundedRectangle(r.translated(0.0f, 3.0f), corner);
+    juce::ColourGradient base(kNavy.withAlpha(0.88f), c.getX(), 0.0f, kInk.withAlpha(0.92f), c.getRight(), 0.0f, false);
+    if (!isLeft) base = juce::ColourGradient(kInk.withAlpha(0.92f), c.getX(), 0.0f, kNavy.withAlpha(0.88f), c.getRight(), 0.0f, false);
+    g.setGradientFill(base);
+    g.fillRect(c);
 
-    juce::ColourGradient grad(topCol, r.getX(), r.getY(), botCol, r.getX(), r.getBottom(), false);
-    g.setGradientFill(grad);
-    g.fillRoundedRectangle(r, corner);
+    // stacked fans echo the scalloped pattern of the background photo
+    {
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(c.toNearestInt());
+        const float step = 30.0f;
+        for (float y = c.getY() + 6.0f; y < c.getBottom(); y += step)
+        {
+            drawDecoFan(g, { c.getCentreX(), y + step * 0.62f }, 4.0f, 14.0f, 4,
+                        -kPi * 0.5f, kPi * 0.5f, kGold.withAlpha(0.30f), 0, 1.0f);
+            g.setColour(kCyan.withAlpha(0.16f));
+            g.drawVerticalLine(static_cast<int>(c.getCentreX()), y + step * 0.62f - 14.0f, y + step * 0.62f);
+        }
+    }
 
-    g.setColour(juce::Colour(0x38fff0d4));
-    g.drawHorizontalLine(static_cast<int>(r.getY() + 1.5f), r.getX() + corner, r.getRight() - corner);
+    g.setColour(kGold.withAlpha(0.55f));
+    g.drawVerticalLine(static_cast<int>(isLeft ? c.getRight() - 1.0f : c.getX()), c.getY(), c.getBottom());
+    g.setColour(kGold.withAlpha(0.18f));
+    g.drawVerticalLine(static_cast<int>(isLeft ? c.getRight() - 4.0f : c.getX() + 3.0f), c.getY(), c.getBottom());
+}
 
-    g.setColour(borderCol);
-    g.drawRoundedRectangle(r, corner, 1.3f);
+void RotarySpeakerAudioProcessorEditor::drawDivider(juce::Graphics& g, float y, float x0, float x1) const
+{
+    const float mid = (x0 + x1) * 0.5f;
+    juce::ColourGradient lg(kGold.withAlpha(0.0f), x0, y, kGold.withAlpha(0.65f), mid - 14.0f, y, false);
+    g.setGradientFill(lg);
+    g.fillRect(x0, y, mid - 14.0f - x0, 1.0f);
+    juce::ColourGradient rg(kGold.withAlpha(0.65f), mid + 14.0f, y, kGold.withAlpha(0.0f), x1, y, false);
+    g.setGradientFill(rg);
+    g.fillRect(mid + 14.0f, y, x1 - mid - 14.0f, 1.0f);
+
+    juce::Path d;
+    d.addQuadrilateral(mid - 6.0f, y + 0.5f, mid, y - 4.5f, mid + 6.0f, y + 0.5f, mid, y + 5.5f);
+    g.setColour(kInk.withAlpha(0.9f));
+    g.fillPath(d);
+    g.setColour(kGold);
+    g.strokePath(d, juce::PathStrokeType(1.1f));
+    g.setColour(kCyan);
+    g.fillEllipse(mid - 1.5f, y - 1.0f, 3.0f, 3.0f);
+}
+
+void RotarySpeakerAudioProcessorEditor::bakeStaticLayer(float scale)
+{
+    const int w = getWidth(), h = getHeight();
+    if (w <= 0 || h <= 0) return;
+
+    bakedScale = scale;
+    staticLayer = juce::Image(juce::Image::ARGB, juce::roundToInt(static_cast<float>(w) * scale),
+                              juce::roundToInt(static_cast<float>(h) * scale), true);
+    juce::Graphics g(staticLayer);
+    g.addTransform(juce::AffineTransform::scale(scale));
+
+    const auto full = getLocalBounds().toFloat();
+
+    // --- photographic backdrop ---------------------------------------------------------------
+    if (bgImage.isValid())
+    {
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(bgImage, full, juce::RectanglePlacement::fillDestination);
+    }
+    else
+    {
+        g.setGradientFill(juce::ColourGradient(kIndigo, full.getCentreX(), 0.0f, kInk, full.getCentreX(), full.getBottom(), false));
+        g.fillAll();
+    }
+    {
+        juce::ColourGradient tone(kNavy.withAlpha(0.05f), 0.0f, 0.0f, kInk.withAlpha(0.42f), 0.0f, full.getBottom(), false);
+        g.setGradientFill(tone);
+        g.fillRect(full);
+
+        juce::ColourGradient vig(kInk.withAlpha(0.0f), full.getCentreX(), full.getCentreY(),
+                                 kInk.withAlpha(0.42f), full.getX(), full.getY(), true);
+        g.setGradientFill(vig);
+        g.fillRect(full);
+    }
+
+    gradedBg = staticLayer.createCopy();
+
+    // --- side rails -------------------------------------------------------------------------
+    const float cheekW = 32.0f;
+    drawDecoCheek(g, { 0.0f, 0.0f, cheekW, full.getHeight() }, true);
+    drawDecoCheek(g, { full.getWidth() - cheekW, 0.0f, cheekW, full.getHeight() }, false);
+
+    // --- header ------------------------------------------------------------------------------
+    const auto hdr = headerBounds.toFloat();
+    drawGlassPanel(g, hdr, 10.0f, kNavy, 0.40f, kGold);
+    g.setColour(kGold.withAlpha(0.22f));
+    g.drawRoundedRectangle(hdr.reduced(5.0f), 7.0f, 1.0f);
+
+    // title: "VINTAGE" in ice, "ROTARY" in champagne
+    {
+        const juce::Font tf(spaced(23.0f, 0.18f));
+        juce::GlyphArrangement ga;
+        ga.addLineOfText(tf, "VINTAGE ", 0.0f, 0.0f);
+        const float vw = ga.getBoundingBox(0, -1, true).getWidth();
+
+        const float tx = 170.0f, ty = 17.0f;
+        g.setFont(tf);
+        g.setColour(juce::Colours::black.withAlpha(0.55f));
+        g.drawText("VINTAGE", juce::Rectangle<float>(tx + 1.5f, ty + 2.0f, 300.0f, 30.0f), juce::Justification::centredLeft);
+        g.drawText("ROTARY",  juce::Rectangle<float>(tx + vw + 1.5f, ty + 2.0f, 300.0f, 30.0f), juce::Justification::centredLeft);
+        g.setColour(kIce);
+        g.drawText("VINTAGE", juce::Rectangle<float>(tx, ty, 300.0f, 30.0f), juce::Justification::centredLeft);
+        g.setColour(kGold);
+        g.drawText("ROTARY",  juce::Rectangle<float>(tx + vw, ty, 300.0f, 30.0f), juce::Justification::centredLeft);
+
+        g.setFont(spaced(8.5f, 0.14f));
+        g.setColour(kCyan.withAlpha(0.85f));
+        g.drawText(juce::String::fromUTF8("12AX7 TUBE  \xe2\x80\xa2  HAMMOND  \xe2\x80\xa2  ROTOR"), juce::Rectangle<float>(tx + 1.0f, 49.0f, 240.0f, 14.0f),
+                   juce::Justification::centredLeft);
+    }
+
+    // jewel captions
+    g.setFont(spaced(7.5f, 0.14f));
+    g.setColour(kIce.withAlpha(0.65f));
+    g.drawText("SLOW", juce::Rectangle<float>(64.0f - 20.0f, 52.0f, 40.0f, 11.0f), juce::Justification::centred);
+    g.drawText("FAST", juce::Rectangle<float>(98.0f - 20.0f, 52.0f, 40.0f, 11.0f), juce::Justification::centred);
+    g.drawText("PRE",  juce::Rectangle<float>(132.0f - 20.0f, 52.0f, 40.0f, 11.0f), juce::Justification::centred);
+
+    // meter frames
+    drawGlassPanel(g, hornMeterBounds.toFloat(), 9.0f, kInk, 0.40f, kGold);
+    drawGlassPanel(g, drumMeterBounds.toFloat(), 9.0f, kInk, 0.40f, kCyan);
+
+    // --- main deck ---------------------------------------------------------------------------
+    drawGlassPanel(g, deckBounds.toFloat(), 12.0f, kNavy, 0.20f, kGold);
+    drawDivider(g, 216.0f, static_cast<float>(deckBounds.getX()) + 14.0f, static_cast<float>(deckBounds.getRight()) - 14.0f);
+    drawDivider(g, 631.0f, static_cast<float>(deckBounds.getX()) + 14.0f, static_cast<float>(deckBounds.getRight()) - 14.0f);
+
+    // --- Hammond drawbar section ------------------------------------------------------------
+    if (!hammondSectionBounds.isEmpty())
+    {
+        auto hRect = hammondSectionBounds.toFloat();
+        drawGlassPanel(g, hRect, 10.0f, kInk, 0.36f, kGold);
+
+        juce::ColourGradient bar(kGold, hRect.getX() + 12.0f, 0.0f, kCyan, hRect.getRight() - 12.0f, 0.0f, false);
+        g.setGradientFill(bar);
+        g.fillRoundedRectangle(hRect.getX() + 12.0f, hRect.getY() + 7.0f, hRect.getWidth() - 24.0f, 2.5f, 1.25f);
+
+        g.setColour(kGold);
+        g.setFont(spaced(10.0f, 0.22f));
+        g.drawText("HAMMOND DRAWBARS", juce::Rectangle<float>(hRect.getX() + 10.0f, hRect.getY() + 12.0f, hRect.getWidth() - 20.0f, 16.0f),
+                   juce::Justification::centred);
+    }
+
+    // --- rotary cabinet panel ---------------------------------------------------------------
+    if (!speakerMotifBounds.isEmpty())
+        drawGlassPanel(g, speakerMotifBounds.toFloat(), 10.0f, kInk, 0.42f, kGold);
+}
+
+// ------------------------------------------------------------------------------------------------
+//  Animated artwork
+// ------------------------------------------------------------------------------------------------
+void RotarySpeakerAudioProcessorEditor::drawShimmer(juce::Graphics& g, juce::Rectangle<float> area, float phase) const
+{
+    // slow breathing glint, top-right (echoes the highlight in the photo)
+    {
+        const float breathe = 0.10f + 0.05f * std::sin(phase * 0.55f);
+        juce::ColourGradient glint(kElectric.withAlpha(breathe), area.getRight() - 40.0f, area.getY() + 10.0f,
+                                   kElectric.withAlpha(0.0f), area.getRight() - 420.0f, area.getY() + 240.0f, true);
+        g.setGradientFill(glint);
+        g.fillRect(area);
+    }
+
+    // diagonal light band gliding over the glass
+    juce::Graphics::ScopedSaveState ss(g);
+    const float t = std::fmod(phase * 0.085f, 1.0f);
+    const float w = area.getWidth(), h = area.getHeight();
+    g.addTransform(juce::AffineTransform::rotation(0.38f, area.getCentreX(), area.getCentreY()));
+    const float bandW = w * 0.20f;
+    const float bandX = area.getX() - w * 0.6f + t * w * 2.2f;
+    juce::ColourGradient band(juce::Colours::white.withAlpha(0.0f), bandX, 0.0f,
+                              juce::Colours::white.withAlpha(0.0f), bandX + bandW, 0.0f, false);
+    band.addColour(0.5, juce::Colour(0xffcfe3ff).withAlpha(0.06f));
+    g.setGradientFill(band);
+    g.fillRect(bandX, -h, bandW, h * 3.0f);
 }
 
 void RotarySpeakerAudioProcessorEditor::drawJewelLight(
@@ -386,171 +676,228 @@ void RotarySpeakerAudioProcessorEditor::drawJewelLight(
 {
     if (active)
     {
-        juce::ColourGradient halo(glowColour.withAlpha(0.60f), cx, cy,
-                                glowColour.withAlpha(0.0f), cx + radius * 3.4f, cy, true);
+        juce::ColourGradient halo(glowColour.withAlpha(0.55f), cx, cy, glowColour.withAlpha(0.0f), cx + radius * 3.6f, cy, true);
         g.setGradientFill(halo);
-        g.fillEllipse(cx - radius * 3.4f, cy - radius * 3.4f, radius * 6.8f, radius * 6.8f);
+        g.fillEllipse(cx - radius * 3.6f, cy - radius * 3.6f, radius * 7.2f, radius * 7.2f);
     }
 
-    g.setColour(juce::Colour(0xff140f0c));
-    g.fillEllipse(cx - radius - 1.5f, cy - radius - 1.5f, (radius + 1.5f) * 2.0f, (radius + 1.5f) * 2.0f);
+    // bezel
+    juce::ColourGradient bez(kGold, cx, cy - radius, kGoldDeep, cx, cy + radius + 2.0f, false);
+    g.setGradientFill(bez);
+    g.fillEllipse(cx - radius - 2.0f, cy - radius - 2.0f, (radius + 2.0f) * 2.0f, (radius + 2.0f) * 2.0f);
+    g.setColour(kInk);
+    g.fillEllipse(cx - radius - 0.8f, cy - radius - 0.8f, (radius + 0.8f) * 2.0f, (radius + 0.8f) * 2.0f);
 
-    juce::ColourGradient jewel(active ? glowColour.brighter(0.45f) : glowColour.darker(0.65f),
-                               cx - radius * 0.35f, cy - radius * 0.35f,
-                               active ? glowColour.darker(0.25f) : juce::Colour(0xff1f1915),
-                               cx + radius * 0.4f, cy + radius * 0.4f, false);
+    juce::ColourGradient jewel(active ? glowColour.brighter(0.55f) : glowColour.darker(0.80f), cx - radius * 0.35f, cy - radius * 0.35f,
+                               active ? glowColour.darker(0.25f) : kInk, cx + radius * 0.45f, cy + radius * 0.45f, true);
     g.setGradientFill(jewel);
     g.fillEllipse(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
 
-    g.setColour(juce::Colour(0x99ffffff));
-    g.fillEllipse(cx - radius * 0.42f, cy - radius * 0.45f, radius * 0.45f, radius * 0.32f);
+    g.setColour(juce::Colours::white.withAlpha(active ? 0.75f : 0.25f));
+    g.fillEllipse(cx - radius * 0.46f, cy - radius * 0.52f, radius * 0.5f, radius * 0.34f);
 }
 
 void RotarySpeakerAudioProcessorEditor::drawRotorMeter(
     juce::Graphics& g, juce::Rectangle<float> area, float angleRad,
     const juce::String& title, float hz, juce::Colour accent) const
 {
-    draw3DPanel(g, area, 8.0f, juce::Colour(0xff241c17), juce::Colour(0xff120e0b), juce::Colour(0x88d4a373));
-
-    const float dialSize = area.getHeight() - 16.0f;
-    const float cx = area.getX() + 10.0f + dialSize * 0.5f;
+    const float dialSize = area.getHeight() - 14.0f;
+    const float cx = area.getX() + 9.0f + dialSize * 0.5f;
     const float cy = area.getCentreY();
-    const float r = dialSize * 0.44f;
+    const float r = dialSize * 0.5f;
 
-    juce::ColourGradient dialGrad(juce::Colour(0xff3d3025), cx - r * 0.4f, cy - r * 0.4f,
-                                  juce::Colour(0xff17120e), cx + r * 0.4f, cy + r * 0.4f, false);
+    juce::ColourGradient dialGrad(juce::Colour(0xff25349a), cx - r * 0.4f, cy - r * 0.5f,
+                                  juce::Colour(0xff040728), cx + r * 0.5f, cy + r * 0.6f, true);
     g.setGradientFill(dialGrad);
     g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-    g.setColour(accent.withAlpha(0.85f));
-    g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.4f);
 
-    const float dx = std::sin(angleRad) * (r * 0.85f);
-    const float dy = -std::cos(angleRad) * (r * 0.85f);
+    // motion trail (fading sectors behind the needle)
+    for (int j = 0; j < 8; ++j)
+    {
+        const float a1 = angleRad - 0.16f * static_cast<float>(j);
+        const float a0 = a1 - 0.16f;
+        juce::Path wedge;
+        wedge.addPieSegment(cx - r * 0.9f, cy - r * 0.9f, r * 1.8f, r * 1.8f, a0, a1, 0.0f);
+        g.setColour(accent.withAlpha(0.26f * (1.0f - static_cast<float>(j) / 8.0f)));
+        g.fillPath(wedge);
+    }
+
+    // ticks
+    for (int i = 0; i < 12; ++i)
+    {
+        const float a = static_cast<float>(i) * kPi / 6.0f;
+        const float r0 = r * (i % 3 == 0 ? 0.74f : 0.84f);
+        g.setColour(kIce.withAlpha(i % 3 == 0 ? 0.55f : 0.25f));
+        g.drawLine(cx + r0 * std::sin(a), cy - r0 * std::cos(a), cx + r * 0.95f * std::sin(a), cy - r * 0.95f * std::cos(a), 1.0f);
+    }
+
+    juce::ColourGradient ring(accent, cx, cy - r, accent.darker(0.7f), cx, cy + r, false);
+    g.setGradientFill(ring);
+    g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.5f);
+
+    // two-sided neon needle
+    const float dx = std::sin(angleRad) * (r * 0.86f);
+    const float dy = -std::cos(angleRad) * (r * 0.86f);
+    juce::Path needle;
+    needle.startNewSubPath(cx - dx, cy - dy);
+    needle.lineTo(cx + dx, cy + dy);
+    strokeGlow(g, needle, accent, 2.0f, 1.0f);
+    g.setColour(juce::Colours::white);
+    g.fillEllipse(cx + dx - 2.6f, cy + dy - 2.6f, 5.2f, 5.2f);
+    g.setColour(kInk);
+    g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
+    g.setColour(kGold);
+    g.drawEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f, 1.0f);
+
+    auto textArea = area.withLeft(cx + r + 8.0f).reduced(2.0f, 10.0f);
+    g.setColour(kIce.withAlpha(0.80f));
+    g.setFont(spaced(9.0f, 0.22f));
+    g.drawText(title, textArea.removeFromTop(15.0f), juce::Justification::centredLeft);
+
     g.setColour(accent);
-    g.drawLine(cx - dx, cy - dy, cx + dx, cy + dy, 2.8f);
-    g.fillEllipse(cx + dx - 3.2f, cy + dy - 3.2f, 6.4f, 6.4f);
-
-    auto textArea = area.withLeft(cx + r + 8.0f).reduced(2.0f, 8.0f);
-    g.setColour(juce::Colour(0xfff2e2c8));
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText(title, textArea.removeFromTop(16.0f), juce::Justification::centredLeft);
-
-    g.setColour(accent);
-    g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    g.setFont(spaced(12.5f, 0.02f));
     g.drawText(juce::String(hz, 2) + " Hz", textArea, juce::Justification::centredLeft);
+}
+
+void RotarySpeakerAudioProcessorEditor::drawRotorDisc(
+    juce::Graphics& g, juce::Point<float> c, float radius, float angleRad, juce::Colour accent) const
+{
+    // halo
+    juce::ColourGradient halo(accent.withAlpha(0.28f), c.x, c.y, accent.withAlpha(0.0f), c.x + radius * 1.9f, c.y, true);
+    g.setGradientFill(halo);
+    g.fillEllipse(c.x - radius * 1.9f, c.y - radius * 1.9f, radius * 3.8f, radius * 3.8f);
+
+    juce::ColourGradient disc(juce::Colour(0xff2b3dad), c.x - radius * 0.4f, c.y - radius * 0.5f,
+                              juce::Colour(0xff03061f), c.x + radius * 0.6f, c.y + radius * 0.7f, true);
+    g.setGradientFill(disc);
+    g.fillEllipse(c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f);
+
+    // spinning deco blades
+    for (int k = 0; k < 4; ++k)
+    {
+        const float a = angleRad + static_cast<float>(k) * kPi * 0.5f;
+        juce::Path blade;
+        blade.addPieSegment(c.x - radius * 0.92f, c.y - radius * 0.92f, radius * 1.84f, radius * 1.84f,
+                            a - 0.38f, a + 0.38f, 0.22f);
+        juce::ColourGradient bg(accent.withAlpha(0.15f), c.x, c.y, accent.withAlpha(0.78f), c.x + radius, c.y, false);
+        g.setGradientFill(bg);
+        g.fillPath(blade);
+        g.setColour(accent.withAlpha(0.9f));
+        g.strokePath(blade, juce::PathStrokeType(0.8f));
+    }
+
+    juce::ColourGradient rim(kGold, c.x, c.y - radius, kGoldDeep, c.x, c.y + radius, false);
+    g.setGradientFill(rim);
+    g.drawEllipse(c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f, 1.6f);
+
+    g.setColour(kInk);
+    g.fillEllipse(c.x - radius * 0.2f, c.y - radius * 0.2f, radius * 0.4f, radius * 0.4f);
+    g.setColour(kGold);
+    g.drawEllipse(c.x - radius * 0.2f, c.y - radius * 0.2f, radius * 0.4f, radius * 0.4f, 1.0f);
+}
+
+void RotarySpeakerAudioProcessorEditor::drawSpeakerCabinetMotif(
+    juce::Graphics& g, juce::Rectangle<float> area, float phase) const
+{
+    const float hornAngle = audioProcessor.uiHornAngle.load();
+    const float drumAngle = audioProcessor.uiDrumAngle.load();
+    const float hornSpeed = audioProcessor.uiHornSpeed.load();
+    const float drumSpeed = audioProcessor.uiDrumSpeed.load();
+
+    const float R = area.getHeight() * 0.34f;
+    const juce::Point<float> hornC(area.getX() + 62.0f, area.getCentreY());
+    const juce::Point<float> drumC(area.getRight() - 62.0f, area.getCentreY());
+
+    {
+        juce::Path clip;
+        clip.addRoundedRectangle(area.reduced(1.5f), 9.0f);
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(clip);
+
+        // expanding ripples from both rotors
+        auto ripples = [&](juce::Point<float> c, float speed, juce::Colour col)
+        {
+            constexpr int n = 7;
+            for (int i = 0; i < n; ++i)
+            {
+                const float t = std::fmod(phase * (0.09f + 0.05f * speed) + static_cast<float>(i) / static_cast<float>(n), 1.0f);
+                const float rr = R * 1.25f + t * area.getWidth() * 0.46f;
+                const float a = std::pow(1.0f - t, 2.0f) * 0.34f;
+                g.setColour(col.withAlpha(a));
+                g.drawEllipse(c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f, 1.2f);
+            }
+        };
+        ripples(hornC, hornSpeed, kGold);
+        ripples(drumC, drumSpeed, kCyan);
+
+        // little deco fans in the middle
+        const float mx = area.getCentreX();
+        drawDecoFan(g, { mx, area.getBottom() + 4.0f }, 10.0f, 38.0f, 6, -kPi * 0.42f, kPi * 0.42f, kGold.withAlpha(0.22f), 9, 1.0f);
+    }
+
+    drawRotorDisc(g, hornC, R, hornAngle, kGold);
+    drawRotorDisc(g, drumC, R, drumAngle, kCyan);
+
+    // centre caption
+    auto cap = juce::Rectangle<float>(area.getCentreX() - 92.0f, area.getCentreY() - 15.0f, 184.0f, 30.0f);
+    g.setColour(kInk.withAlpha(0.68f));
+    g.fillRoundedRectangle(cap, 15.0f);
+    g.setColour(kGold.withAlpha(0.55f));
+    g.drawRoundedRectangle(cap, 15.0f, 1.0f);
+    g.setColour(kIce);
+    g.setFont(spaced(10.5f, 0.28f));
+    g.drawText("ROTARY CABINET", cap.removeFromTop(cap.getHeight() * 0.64f), juce::Justification::centred);
+    g.setColour(kCyan.withAlpha(0.8f));
+    g.setFont(spaced(7.0f, 0.22f));
+    g.drawText(juce::String::fromUTF8("HORN  \xe2\x80\xa2  DRUM"), cap, juce::Justification::centredTop);
 }
 
 void RotarySpeakerAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
+    const float s = std::max(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (!staticLayer.isValid() || std::abs(s - bakedScale) > 0.01f)
+        bakeStaticLayer(s);
 
-    // Rich 3D dark stage backdrop
-    juce::ColourGradient bgGrad(juce::Colour(0xff2b221b), bounds.getCentreX(), bounds.getY(),
-                              juce::Colour(0xff120e0b), bounds.getCentreX(), bounds.getBottom(), true);
-    g.setGradientFill(bgGrad);
-    g.fillAll();
-
-    // Stage lighting & smoke across the main interior
-    drawStageSmokeAndBeams(g, bounds.reduced(34.0f, 8.0f), animPhase);
-
-    const float cheekW = 32.0f;
-    auto leftCheek = bounds.removeFromLeft(cheekW);
-    auto rightCheek = bounds.removeFromRight(cheekW);
-
-    auto drawWoodCheek = [&g](juce::Rectangle<float> c, bool isLeft)
+    if (staticLayer.isValid())
     {
-        juce::ColourGradient woodGrad(juce::Colour(0xff78492c), c.getX(), c.getY(),
-                                      juce::Colour(0xff3b2011), c.getRight(), c.getY(), false);
-        woodGrad.addColour(0.30, juce::Colour(0xff8e5836));
-        woodGrad.addColour(0.72, juce::Colour(0xff4f2d19));
-        g.setGradientFill(woodGrad);
-        g.fillRect(c);
+        juce::Graphics::ScopedSaveState ss(g);
+        g.addTransform(juce::AffineTransform::scale(1.0f / s));
+        g.drawImageAt(staticLayer, 0, 0);
+    }
 
-        g.setColour(juce::Colour(0x32140803));
-        for (float gx = c.getX() + 4.0f; gx < c.getRight(); gx += 5.0f)
-            g.drawVerticalLine(static_cast<int>(gx), c.getY(), c.getBottom());
-
-        g.setColour(juce::Colour(0x55f5c78e));
-        if (isLeft)
-            g.drawVerticalLine(static_cast<int>(c.getRight() - 1.0f), c.getY(), c.getBottom());
-        else
-            g.drawVerticalLine(static_cast<int>(c.getX() + 1.0f), c.getY(), c.getBottom());
-    };
-    drawWoodCheek(leftCheek, true);
-    drawWoodCheek(rightCheek, false);
-
-    // Top vintage cloth grille header
-    auto headerArea = bounds.removeFromTop(90.0f).reduced(10.0f, 8.0f);
-    draw3DPanel(g, headerArea, 8.0f, juce::Colour(0xdd4a3c2f), juce::Colour(0xdd282018), juce::Colour(0xffd4a373));
-
-    g.setColour(juce::Colour(0x24ebd5b3));
-    for (float x = headerArea.getX() + 6.0f; x < headerArea.getRight() - 4.0f; x += 6.0f)
-        g.drawVerticalLine(static_cast<int>(x), headerArea.getY() + 3.0f, headerArea.getBottom() - 3.0f);
-    for (float y = headerArea.getY() + 6.0f; y < headerArea.getBottom() - 4.0f; y += 6.0f)
-        g.drawHorizontalLine(static_cast<int>(y), headerArea.getX() + 3.0f, headerArea.getRight() - 3.0f);
+    drawShimmer(g, getLocalBounds().toFloat(), animPhase);
 
     const int modeIdx = static_cast<int>(audioProcessor.apvts.getRawParameterValue("speed_mode")->load());
     const bool isPre = static_cast<int>(audioProcessor.apvts.getRawParameterValue("placement")->load()) == 0;
-    drawJewelLight(g, 58.0f, 34.0f, 5.5f, juce::Colour(0xffff9f1c), modeIdx == 0);
-    drawJewelLight(g, 58.0f, 56.0f, 5.5f, juce::Colour(0xffff4d29), modeIdx == 1);
-    drawJewelLight(g, 76.0f, 56.0f, 5.5f, juce::Colour(0xff38b000), isPre);
+    drawJewelLight(g, 64.0f,  40.0f, 5.5f, kCyan, modeIdx == 0);
+    drawJewelLight(g, 98.0f,  40.0f, 5.5f, kHot,  modeIdx == 1);
+    drawJewelLight(g, 132.0f, 40.0f, 5.5f, juce::Colour(0xffffd166), isPre);
 
-    g.setColour(juce::Colour(0xffffbe55));
-    g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-    g.drawText("VINTAGE ROTARY", 74, 19, 270, 28, juce::Justification::centredLeft);
+    drawRotorMeter(g, hornMeterBounds.toFloat(), audioProcessor.uiHornAngle.load(), "HORN",
+                   audioProcessor.uiHornSpeed.load(), kGold);
+    drawRotorMeter(g, drumMeterBounds.toFloat(), audioProcessor.uiDrumAngle.load(), "DRUM",
+                   audioProcessor.uiDrumSpeed.load(), kCyan);
 
-    g.setColour(juce::Colour(0xffe6c295));
-    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    g.drawText("12AX7 TUBE  •  HAMMOND DRAWBARS  •  STAGE ROTOR", 74, 46, 360, 18, juce::Justification::centredLeft);
-
-    drawRotorMeter(g, { 724.0f, 18.0f, 118.0f, 64.0f },
-                   audioProcessor.uiHornAngle.load(), "HORN",
-                   audioProcessor.uiHornSpeed.load(), juce::Colour(0xffffb347));
-    drawRotorMeter(g, { 850.0f, 18.0f, 118.0f, 64.0f },
-                   audioProcessor.uiDrumAngle.load(), "DRUM",
-                   audioProcessor.uiDrumSpeed.load(), juce::Colour(0xff63d2ff));
-
-    // Main control deck
-    auto deckArea = bounds.reduced(10.0f, 4.0f);
-    draw3DPanel(g, deckArea, 8.0f, juce::Colour(0xb82c251f), juce::Colour(0xd8181410), juce::Colour(0x77d4a373));
-
-    // Separated Hammond Drawbar Section
-    if (!hammondSectionBounds.isEmpty())
-    {
-        auto hRect = hammondSectionBounds.toFloat();
-        draw3DPanel(g, hRect, 8.0f, juce::Colour(0xe63d2c1e), juce::Colour(0xf0211710), juce::Colour(0xffe0a96d));
-
-        g.setColour(juce::Colour(0xffff9f1c));
-        g.fillRoundedRectangle(hRect.getX() + 12.0f, hRect.getY() + 6.0f, hRect.getWidth() - 24.0f, 3.0f, 1.5f);
-
-        g.setColour(juce::Colour(0xffffcf87));
-        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-        g.drawText("HAMMOND DRAWBAR SECTION",
-                   static_cast<int>(hRect.getX() + 10.0f),
-                   static_cast<int>(hRect.getY() + 13.0f),
-                   static_cast<int>(hRect.getWidth() - 20.0f), 16,
-                   juce::Justification::centred);
-    }
-
-    // Speaker cabinet motif panel
     if (!speakerMotifBounds.isEmpty())
-    {
-        const float activeSpeed = std::max(audioProcessor.uiHornSpeed.load(), audioProcessor.uiDrumSpeed.load());
-        drawSpeakerCabinetMotif(g, speakerMotifBounds.toFloat(),
-                               animPhase * (1.0f + activeSpeed * 0.35f),
-                               juce::Colour(0xffff9f1c));
-    }
+        drawSpeakerCabinetMotif(g, speakerMotifBounds.toFloat(), animPhase);
 }
 
 void RotarySpeakerAudioProcessorEditor::resized()
 {
+    staticLayer = juce::Image(); // re-bake at next paint
+
+    headerBounds    = { 42, 8, 936, 74 };
+    deckBounds      = { 42, 94, 936, 632 };
+    hornMeterBounds = { 724, 18, 118, 64 };
+    drumMeterBounds = { 850, 18, 118, 64 };
+
     placementLabel.setBounds(418, 24, 114, 14);
     placementBox.setBounds(418, 41, 114, 28);
 
     speedLabel.setBounds(540, 24, 114, 14);
     speedBox.setBounds(540, 41, 114, 28);
 
-    auto area = getLocalBounds().reduced(28, 96);
+    auto area = getLocalBounds().reduced(52, 104);
     const int topOrder[10] = { 0, 1, 2, 3, 4, 17, 5, 6, 7, 8 };
     auto topRow = area.removeFromTop(110);
     auto lowerArea = area.reduced(0, 4);
@@ -559,16 +906,18 @@ void RotarySpeakerAudioProcessorEditor::resized()
     for (int idx : topOrder)
     {
         auto cell = topRow.removeFromLeft(topW).reduced(2);
-        knobs[idx].label.setBounds(cell.removeFromTop(17));
-        knobs[idx].slider.setBounds(cell);
+        knobs[static_cast<size_t>(idx)].label.setBounds(cell.removeFromTop(17));
+        knobs[static_cast<size_t>(idx)].slider.setBounds(cell);
     }
 
-    // Generous Hammond Drawbar Section on the left with tall, easy-to-drag faders
+    // Hammond Drawbar Section on the left with tall, easy-to-drag faders
     const int hammondWidth = 370;
     hammondSectionBounds = lowerArea.removeFromLeft(hammondWidth).reduced(2);
     lowerArea.removeFromLeft(10);
 
-    auto hInner = hammondSectionBounds.reduced(10, 28);
+    auto hInner = hammondSectionBounds.reduced(10, 0);
+    hInner.removeFromTop(30);
+    hInner.removeFromBottom(12);
     auto hKnobCell = hInner.removeFromTop(92);
     knobs[9].label.setBounds(hKnobCell.removeFromTop(16));
     knobs[9].slider.setBounds(hKnobCell);
@@ -583,9 +932,9 @@ void RotarySpeakerAudioProcessorEditor::resized()
         drawbars[d].slider.setBounds(slotArea);
     }
 
-    // Right side: top 4 knobs (Crossover, Doppler, Mic Spread, Horn/Drum) with tight label-to-knob spacing
+    // Right side: Crossover, Doppler, Mic Spread, Horn/Drum
     auto rightTop = lowerArea.removeFromTop(126);
-    lowerArea.removeFromTop(24); // Extra vertical separation before larger Cab Tone / Mix / Output knobs
+    lowerArea.removeFromTop(24);
     auto rightMidRow = lowerArea.removeFromTop(136);
     auto rightBot = lowerArea;
 
@@ -621,5 +970,6 @@ void RotarySpeakerAudioProcessorEditor::resized()
         slot.slider.setBounds(cell.withTop(lblArea.getBottom() + 1));
     }
 
-    speakerMotifBounds = rightBot.reduced(4, 4);
+    // Rotary-cabinet visualiser spans the bottom of the deck
+    speakerMotifBounds = { 52, 638, 916, 80 };
 }

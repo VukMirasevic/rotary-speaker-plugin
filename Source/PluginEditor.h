@@ -6,9 +6,13 @@
 #include <array>
 #include <memory>
 
+// Art-deco "midnight enamel" look: embossed blue fan pattern, glass panels,
+// champagne-gold hairlines and neon-cyan light.
 class VintageRotaryLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
+    VintageRotaryLookAndFeel();
+
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPosProportional, float rotaryStartAngle,
                           float rotaryEndAngle, juce::Slider& slider) override;
@@ -20,6 +24,9 @@ public:
     void drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown,
                       int buttonX, int buttonY, int buttonW, int buttonH,
                       juce::ComboBox& box) override;
+
+    juce::Font getComboBoxFont(juce::ComboBox&) override;
+    juce::Font getPopupMenuFont() override;
 };
 
 class RotarySpeakerAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -54,11 +61,19 @@ private:
                    const juce::String& suffix = {});
     void setupDrawbar(DrawbarSlot& slot, const juce::String& paramId, const juce::String& text,
                       juce::Colour capColour);
-    void drawStageSmokeAndBeams(juce::Graphics& g, juce::Rectangle<float> area, float phase) const;
-    void drawSpeakerCabinetMotif(juce::Graphics& g, juce::Rectangle<float> area, float pulse,
-                                 juce::Colour coneAccent) const;
-    void draw3DPanel(juce::Graphics& g, juce::Rectangle<float> r, float corner,
-                     juce::Colour topCol, juce::Colour botCol, juce::Colour borderCol) const;
+
+    // Static artwork (photo, glass panels, engraved text) is rendered once into an image
+    void bakeStaticLayer(float scale);
+    void drawGlassPanel(juce::Graphics& g, juce::Rectangle<float> r, float corner,
+                        juce::Colour tint, float tintAlpha, juce::Colour border) const;
+    void drawDecoCheek(juce::Graphics& g, juce::Rectangle<float> c, bool isLeft) const;
+    void drawDivider(juce::Graphics& g, float y, float x0, float x1) const;
+
+    // Animated artwork
+    void drawShimmer(juce::Graphics& g, juce::Rectangle<float> area, float phase) const;
+    void drawRotorDisc(juce::Graphics& g, juce::Point<float> centre, float radius,
+                       float angleRad, juce::Colour accent) const;
+    void drawSpeakerCabinetMotif(juce::Graphics& g, juce::Rectangle<float> area, float phase) const;
     void drawJewelLight(juce::Graphics& g, float cx, float cy, float radius,
                         juce::Colour glowColour, bool active) const;
     void drawRotorMeter(juce::Graphics& g, juce::Rectangle<float> area, float angleRad,
@@ -70,9 +85,12 @@ private:
     std::array<KnobSlot, 20> knobs;
     std::array<DrawbarSlot, 5> drawbars;
 
-    juce::Rectangle<int> hammondSectionBounds;
-    juce::Rectangle<int> speakerMotifBounds;
+    juce::Rectangle<int> headerBounds, deckBounds, hammondSectionBounds, speakerMotifBounds,
+                         hornMeterBounds, drumMeterBounds;
     float animPhase = 0.0f;
+
+    juce::Image bgImage, bgBlur, gradedBg, staticLayer;
+    float bakedScale = 0.0f;
 
     juce::Label placementLabel;
     juce::ComboBox placementBox;

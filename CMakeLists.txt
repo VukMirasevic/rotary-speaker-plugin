@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RotarySpeaker VERSION 0.1.0)
+project(RotarySpeaker VERSION 0.1.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,6 +26,12 @@ juce_add_plugin(RotarySpeaker
     PRODUCT_NAME "Vintage Rotary"
 )
 
+juce_add_binary_data(RotaryAssets
+    SOURCES
+        Assets/background.jpg
+)
+set_target_properties(RotaryAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
 target_sources(RotarySpeaker
     PRIVATE
         Source/PluginProcessor.h
@@ -43,6 +49,7 @@ target_compile_definitions(RotarySpeaker
 
 target_link_libraries(RotarySpeaker
     PRIVATE
+        RotaryAssets
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
