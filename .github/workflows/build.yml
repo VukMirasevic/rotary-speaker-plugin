@@ -1,69 +1,69 @@
-name: Build Vintage Rotary Installers
-
+name: Build Hammond Rotary Installers
+ 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
-
+ 
 jobs:
   build-macos:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
+ 
       - name: Install CMake
         run: brew install cmake
-
+ 
       - name: Configure and build AU & VST3
         run: |
           rm -rf build
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target RotarySpeaker_AU RotarySpeaker_VST3 -j
-
+ 
       - name: Stage plugin bundles and package DMG
         run: |
-          rm -rf dmg-staging Vintage-Rotary-macOS.dmg
+          rm -rf dmg-staging Hammond-Rotary-macOS.dmg
           mkdir -p dmg-staging
-          cp -R "build/RotarySpeaker_artefacts/Release/AU/Vintage Rotary.component" dmg-staging/
-          cp -R "build/RotarySpeaker_artefacts/Release/VST3/Vintage Rotary.vst3" dmg-staging/
+          cp -R "build/RotarySpeaker_artefacts/Release/AU/Hammond Rotary.component" dmg-staging/
+          cp -R "build/RotarySpeaker_artefacts/Release/VST3/Hammond Rotary.vst3" dmg-staging/
           cat << 'TXT' > dmg-staging/README-INSTALL.txt
-          Vintage Rotary (AU & VST3) - macOS Installation
-
-          Copy "Vintage Rotary.component" to ~/Library/Audio/Plug-Ins/Components/
-          Copy "Vintage Rotary.vst3" to ~/Library/Audio/Plug-Ins/VST3/
-
+          Hammond Rotary (AU & VST3) - macOS Installation
+ 
+          Copy "Hammond Rotary.component" to ~/Library/Audio/Plug-Ins/Components/
+          Copy "Hammond Rotary.vst3" to ~/Library/Audio/Plug-Ins/VST3/
+ 
           If macOS quarantines the unsigned plugin, run in Terminal:
-          xattr -cr ~/Library/Audio/Plug-Ins/Components/"Vintage Rotary.component" ~/Library/Audio/Plug-Ins/VST3/"Vintage Rotary.vst3"
+          xattr -cr ~/Library/Audio/Plug-Ins/Components/"Hammond Rotary.component" ~/Library/Audio/Plug-Ins/VST3/"Hammond Rotary.vst3"
           TXT
-          hdiutil create -volname "Vintage Rotary Installer" \
+          hdiutil create -volname "Hammond Rotary Installer" \
             -srcfolder dmg-staging \
             -ov -format UDZO \
-            Vintage-Rotary-macOS.dmg
-
+            Hammond-Rotary-macOS.dmg
+ 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Vintage-Rotary-macOS-DMG
-          path: Vintage-Rotary-macOS.dmg
+          name: Hammond-Rotary-macOS-DMG
+          path: Hammond-Rotary-macOS.dmg
           if-no-files-found: error
-
+ 
   build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
+ 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
-
+ 
       - name: Configure and build VST3
         shell: pwsh
         run: |
           if (Test-Path build) { Remove-Item -Recurse -Force build }
           cmake -B build -A x64
           cmake --build build --target RotarySpeaker_VST3 --config Release -j
-
+ 
       - name: Compile Windows setup EXE
         shell: pwsh
         run: |
@@ -72,10 +72,11 @@ jobs:
             $iscc = Get-Command iscc.exe -ErrorAction Stop | Select-Object -ExpandProperty Source
           }
           & $iscc RotaryInstaller.iss
-
+ 
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Vintage-Rotary-Windows-Setup
-          path: installer-out/Vintage-Rotary-Windows-Setup.exe
+          name: Hammond-Rotary-Windows-Setup
+          path: installer-out/Hammond-Rotary-Windows-Setup.exe
           if-no-files-found: error
+ 
