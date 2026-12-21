@@ -35,31 +35,6 @@ inline float triodeShape(float x, float driveGain, float biasOffset, float dirt)
     const float dc = std::tanh(biasOffset * (1.0f + dirt * 2.2f)) * 0.5f;
     return out - dc;
 }
-
-inline float applyHammondDrawbars(float x, float prevX, float& subFlip,
-                                  float d16, float d8, float d4, float d2_23, float d2,
-                                  float organAmt)
-{
-    // Zero-crossing flip-flop for 16' sub-harmonic drawbar
-    if (prevX < 0.0f && x >= 0.0f)
-        subFlip = -subFlip;
-
-    const float h16 = subFlip * std::abs(x) * 0.9f;
-    const float h8  = std::tanh(x * 1.35f);
-    // 2nd harmonic / octave (4') via rectified odd-even asymmetry
-    const float h4  = (2.0f * std::abs(x) - 1.0f) * 0.75f + 0.25f * std::sin(x * 6.2831853f);
-    // 3rd / 12th harmonic (2 2/3') via cubic/sine overtone
-    const float h2_23 = std::sin(x * 9.424778f) * 0.7f;
-    // 4th harmonic / double octave (2')
-    const float h2  = std::sin(x * 12.5663706f) * 0.65f;
-
-    const float wSum = d16 + d8 + d4 + d2_23 + d2;
-    const float norm = (wSum > 0.001f) ? (1.0f / std::max(1.0f, wSum * 0.55f)) : 1.0f;
-
-    const float drawbarMix = (d16 * h16 + d8 * h8 + d4 * h4 + d2_23 * h2_23 + d2 * h2) * norm;
-    const float blend = juce::jlimit(0.0f, 1.0f, organAmt);
-    return x * (1.0f - blend * 0.55f) + drawbarMix * (blend * 0.85f + 0.15f * (wSum > 0.02f ? 1.0f : 0.0f));
-}
 }
 
 
@@ -70,7 +45,8 @@ static const std::vector<juce::String> ids = {
     "slow_hz", "fast_hz", "drum_slow", "drum_speed",
     "horn_ramp", "drum_ramp", "horn_mic", "drum_mic",
     "demudder", "highs_tone", "xover", "organ",
-    "db_16", "db_8", "db_4", "db_2_23", "db_2",
+    "db_16", "db_5_13", "db_8", "db_4", "db_2_23", "db_2", "db_1_35", "db_1_13", "db_1",
+    "demud_freq", "demud_q", "highs_freq", "highs_q",
     "doppler", "spread", "balance", "cab_tone", "mix", "level"
 };
 return ids;
@@ -108,36 +84,120 @@ for (const auto meta : midiMessages) {
 }
 
 
-void RotarySpeakerAudioProcessor::updateDemudderAndHighsFilters(float demudderAmt, float highsAmt, float envDb)
+void RotarySpeakerAudioProcessor::updateDemudderAndHighsFilters(float demudderAmt, float highsAmt, float envDb,
+                                                               float mudFreq, float mudQ,
+                                                               float highsFreq, float highsQ)
 {
     const float dynTrimDb = juce::jlimit(0.0f, 7.5f, envDb * 0.45f) * demudderAmt;
-    const float totalCutDb = -(demudderAmt * 9.0f + dynTrimDb);
-    const float cutLinear = juce::Decibels::decibelsToGain(totalCutDb);
-    const float mudFreq = 310.0f - demudderAmt * 40.0f;
+    const std::array<float, 4> shape { mudFreq, mudQ, highsFreq, highsQ };
 
-    const float coupledBoost = std::min(2.5f, demudderAmt * 1.8f);
-    const float highsFreq = 2300.0f + highsAmt * 1700.0f;
-    const float highsGain = juce::jlimit(0.4f, 2.8f, 0.75f + highsAmt * 1.35f + coupledBoost * highsAmt * 0.25f);
+    if (std::abs(demudderAmt - lastDemudderVal) <= 0.001f
+        && std::abs(highsAmt - lastHighsVal) <= 0.001f
+        && std::abs(dynTrimDb - lastDynCutDb) <= 0.08f
+        && shape == lastToneShape)
+        return;
 
-    if (std::abs(demudderAmt - lastDemudderVal) > 0.001f ||
-        std::abs(highsAmt - lastHighsVal) > 0.001f ||
-        std::abs(dynTrimDb - lastDynCutDb) > 0.08f)
+    const float maxFreq = static_cast<float>(currentSampleRate) * 0.45f;
+    const float cut = juce::Decibels::decibelsToGain(-(demudderAmt * 15.0f + dynTrimDb));
+    const float boost = juce::Decibels::decibelsToGain(-3.0f + highsAmt * 18.0f);
+
+    // ArrayCoefficients avoids allocating memory on the audio thread
+    const auto mud = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(currentSampleRate, mudFreq, mudQ, cut);
+    const auto high = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
+        currentSampleRate, std::min(highsFreq, maxFreq), highsQ, boost);
+
+    for (size_t ch = 0; ch < 2; ++ch)
     {
-        auto mudCoeffs = juce::dsp::IIR::Coefficients<float>::makePeakFilter(
-            currentSampleRate, mudFreq, 0.95f, cutLinear);
-        auto highCoeffs = juce::dsp::IIR::Coefficients<float>::makeHighShelf(
-            currentSampleRate, highsFreq, 0.78f, highsGain);
-
-        for (size_t ch = 0; ch < 2; ++ch)
-        {
-            demudderFilter[ch].coefficients = mudCoeffs;
-            highsToneFilter[ch].coefficients = highCoeffs;
-        }
-
-        lastDemudderVal = demudderAmt;
-        lastHighsVal = highsAmt;
-        lastDynCutDb = dynTrimDb;
+        *demudderFilter[ch].coefficients = mud;
+        *highsToneFilter[ch].coefficients = high;
+        mudDetectorBand[ch].setCutoffFrequency(mudFreq);
     }
+
+    lastDemudderVal = demudderAmt;
+    lastHighsVal = highsAmt;
+    lastDynCutDb = dynTrimDb;
+    lastToneShape = shape;
+}
+
+// Bar order: 16', 5 1/3', 8', 4', 2 2/3', 2', 1 3/5', 1 1/3', 1'
+float RotarySpeakerAudioProcessor::processDrawbars(float x, const std::array<float, numDrawbars>& bars, float organAmt)
+{
+    static constexpr std::array<float, numDrawbars> bandGain { 1.2f, 1.1f, 1.0f, 1.4f, 1.6f, 2.0f, 2.4f, 2.8f, 3.2f };
+
+    // Level-independent harmonic generator: normalise, then Chebyshev polynomials
+    const float low = exciterLpf.processSample(0, x);
+    exciterEnv = std::max(std::abs(low), exciterEnv * envRelease);
+    const float u = exciterEnv > 1.0e-4f ? juce::jlimit(-1.0f, 1.0f, low / exciterEnv) : 0.0f;
+
+    if (prevExciter < 0.0f && low >= 0.0f)
+        subFlipState = -subFlipState;
+    prevExciter = low;
+
+    std::array<float, 9> t {};
+    t[0] = 1.0f;
+    t[1] = u;
+    for (size_t n = 2; n < t.size(); ++n)
+        t[n] = 2.0f * u * t[n - 1] - t[n - 2];
+
+    const float sub = subFlipState * std::abs(u);
+    const std::array<float, numDrawbars> harmonic {
+        subLpf.processSample(0, sub) * 0.7f,   // 16'
+        sub * t[2] * 0.45f,                    // 5 1/3'
+        0.0f,                                  // 8' is the fundamental itself
+        t[2] * 0.45f, t[3] * 0.45f, t[4] * 0.40f, t[5] * 0.35f, t[6] * 0.30f, t[8] * 0.28f
+    };
+
+    float toneSum = 0.0f, harmonicSum = 0.0f, total = 0.0f;
+    for (size_t i = 0; i < numDrawbars; ++i)
+    {
+        toneSum += bars[i] * bandGain[i] * drawbarBands[i].processSample(0, x);
+        harmonicSum += bars[i] * harmonic[i];
+        total += bars[i];
+    }
+
+    const float generated = harmonicHpf.processSample(0, harmonicSum * exciterEnv);
+    const float amount = 0.45f + 0.55f * organAmt;
+    const float mixed = x * (1.0f - organAmt * 0.4f) + (toneSum + generated) * amount;
+    return mixed / (1.0f + 0.12f * total);
+}
+
+juce::File RotarySpeakerAudioProcessor::getPresetFolder()
+{
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+        .getChildFile("Vule Audio").getChildFile("Hammond Rotary Presets");
+}
+
+juce::String RotarySpeakerAudioProcessor::getPresetName() const
+{
+    return apvts.state.getProperty("presetName", "Default").toString();
+}
+
+bool RotarySpeakerAudioProcessor::savePreset(const juce::File& file)
+{
+    apvts.state.setProperty("presetName", file.getFileNameWithoutExtension(), nullptr);
+    if (auto xml = apvts.copyState().createXml())
+        return xml->writeTo(file);
+    return false;
+}
+
+bool RotarySpeakerAudioProcessor::loadPreset(const juce::File& file)
+{
+    auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || ! xml->hasTagName(apvts.state.getType()))
+        return false;
+
+    resetToDefaults(); // anything missing from the file falls back to its default
+    auto state = juce::ValueTree::fromXml(*xml);
+    state.setProperty("presetName", file.getFileNameWithoutExtension(), nullptr);
+    apvts.replaceState(state);
+    return true;
+}
+
+void RotarySpeakerAudioProcessor::resetToDefaults()
+{
+    for (auto* p : getParameters())
+        p->setValueNotifyingHost(p->getDefaultValue());
+    apvts.state.setProperty("presetName", "Default", nullptr);
 }
 
 RotarySpeakerAudioProcessor::RotarySpeakerAudioProcessor()
@@ -156,15 +216,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout RotarySpeakerAudioProcessor:
 
     // 12AX7 Tube Drive Section
     p.push_back(std::make_unique<juce::AudioParameterFloat>("drive", "Tube Drive",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.10f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("dirt", "Dirty Bias",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.20f));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.10f));
 
     // Placement & Rotor Speed Mode
     p.push_back(std::make_unique<juce::AudioParameterChoice>("placement", "Placement",
         juce::StringArray{ "PRE AMP", "POST AMP" }, 0));
     p.push_back(std::make_unique<juce::AudioParameterChoice>("speed_mode", "Speed Mode",
-        juce::StringArray{ "SLOW", "FAST", "BRAKE" }, 0));
+        juce::StringArray{ "SLOW", "FAST", "BRAKE" }, 1));
 
     // Horn & Drum Speeds (in Hz) + Ramp Inertia
     p.push_back(std::make_unique<juce::AudioParameterFloat>("slow_hz", "Horn Slow",
@@ -201,9 +261,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout RotarySpeakerAudioProcessor:
 
     // Rotor Physics & Output
     p.push_back(std::make_unique<juce::AudioParameterFloat>("doppler", "Doppler Depth",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.65f));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.05f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("spread", "Mic Spread",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.82f));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.50f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("balance", "Horn/Drum",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.08f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("cab_tone", "Cabinet Tone",
@@ -219,6 +279,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout RotarySpeakerAudioProcessor:
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.20f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("highs_tone", "Highs / Tone",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f));
+
+    // New drawbars (default off) and tone focus controls
+    for (auto [id, name] : { std::pair<const char*, const char*> { "db_5_13", "Drawbar 5 1/3'" },
+                             { "db_1_35", "Drawbar 1 3/5'" }, { "db_1_13", "Drawbar 1 1/3'" }, { "db_1", "Drawbar 1'" } })
+        p.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 2 }, name,
+            juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.0f));
+
+    auto addShape = [&p](const char* id, const char* name, float lo, float hi, float step, float centre, float def)
+    {
+        juce::NormalisableRange<float> range(lo, hi, step);
+        range.setSkewForCentre(centre);
+        p.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 2 }, name, range, def));
+    };
+    addShape("demud_freq", "Demudder Freq", 40.0f, 400.0f, 1.0f, 140.0f, 140.0f);
+    addShape("demud_q", "Demudder Q", 0.30f, 4.0f, 0.01f, 1.0f, 0.80f);
+    addShape("highs_freq", "Highs Freq", 500.0f, 8000.0f, 1.0f, 2200.0f, 2200.0f);
+    addShape("highs_q", "Highs Q", 0.30f, 4.0f, 0.01f, 1.0f, 0.80f);
 
     return { p.begin(), p.end() };
 }
@@ -238,7 +315,7 @@ void RotarySpeakerAudioProcessor::prepareToPlay(double sampleRate, int samplesPe
 {
     currentSampleRate = sampleRate;
     subFlipState = 1.0f;
-    prevMonoSample = 0.0f;
+    exciterEnv = prevExciter = sagEnv = 0.0f;
 
     juce::dsp::ProcessSpec spec;
     spec.sampleRate = sampleRate;
@@ -262,6 +339,29 @@ void RotarySpeakerAudioProcessor::prepareToPlay(double sampleRate, int samplesPe
     hammondBarkFilter.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
     hammondBarkFilter.setCutoffFrequency(3400.0f);
 
+    {
+        const juce::dsp::ProcessSpec mono { sampleRate, static_cast<juce::uint32>(samplesPerBlock), 1 };
+        static constexpr std::array<float, numDrawbars> centres { 110.0f, 330.0f, 500.0f, 900.0f, 1500.0f,
+                                                                  2200.0f, 2900.0f, 3700.0f, 5000.0f };
+        for (size_t i = 0; i < numDrawbars; ++i)
+        {
+            drawbarBands[i].prepare(mono);
+            drawbarBands[i].setType(juce::dsp::StateVariableTPTFilterType::bandpass);
+            drawbarBands[i].setCutoffFrequency(centres[i]);
+            drawbarBands[i].setResonance(1.1f);
+        }
+        auto setup = [&mono](auto& f, juce::dsp::StateVariableTPTFilterType type, float hz)
+        {
+            f.prepare(mono);
+            f.setType(type);
+            f.setCutoffFrequency(hz);
+        };
+        setup(exciterLpf, juce::dsp::StateVariableTPTFilterType::lowpass, 900.0f);
+        setup(subLpf, juce::dsp::StateVariableTPTFilterType::lowpass, 500.0f);
+        setup(harmonicHpf, juce::dsp::StateVariableTPTFilterType::highpass, 70.0f);
+        envRelease = std::exp(-1.0f / static_cast<float>(sampleRate * 0.06));
+    }
+
     cabHpf.prepare(spec);
     cabHpf.setType(juce::dsp::StateVariableTPTFilterType::highpass);
     cabHpf.setCutoffFrequency(75.0f);
@@ -284,7 +384,21 @@ void RotarySpeakerAudioProcessor::prepareToPlay(double sampleRate, int samplesPe
     lastDemudderVal = -1.0f;
     lastHighsVal = -1.0f;
     lastDynCutDb = -999.0f;
-    updateDemudderAndHighsFilters(0.20f, 0.35f, 0.0f);
+    lastToneShape = { -1.0f, -1.0f, -1.0f, -1.0f };
+    auto value = [this](const char* id) { return apvts.getRawParameterValue(id)->load(); };
+    updateDemudderAndHighsFilters(value("demudder"), value("highs_tone"), 0.0f, value("demud_freq"),
+                                  value("demud_q"), value("highs_freq"), value("highs_q"));
+    for (size_t ch = 0; ch < 2; ++ch)
+    {
+        demudderFilter[ch].reset();
+        highsToneFilter[ch].reset();
+    }
+
+    // Start the rotors already at the selected speed (no spin-up on load)
+    const int mode = static_cast<int>(value("speed_mode"));
+    currentHornHz = mode == 1 ? value("fast_hz") : (mode == 2 ? 0.0f : value("slow_hz"));
+    currentDrumHz = mode == 1 ? juce::jlimit(1.20f, 7.50f, value("drum_speed") * 2.85f)
+                              : (mode == 2 ? 0.0f : value("drum_slow"));
 
     for (int ch = 0; ch < 2; ++ch)
     {
@@ -342,11 +456,11 @@ void RotarySpeakerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     const float xoverHz = apvts.getRawParameterValue("xover")->load();
     const float organ = apvts.getRawParameterValue("organ")->load();
 
-    const float d16 = apvts.getRawParameterValue("db_16")->load();
-    const float d8 = apvts.getRawParameterValue("db_8")->load();
-    const float d4 = apvts.getRawParameterValue("db_4")->load();
-    const float d2_23 = apvts.getRawParameterValue("db_2_23")->load();
-    const float d2 = apvts.getRawParameterValue("db_2")->load();
+    static constexpr std::array<const char*, numDrawbars> barIds {
+        "db_16", "db_5_13", "db_8", "db_4", "db_2_23", "db_2", "db_1_35", "db_1_13", "db_1" };
+    std::array<float, numDrawbars> bars {};
+    for (size_t i = 0; i < numDrawbars; ++i)
+        bars[i] = apvts.getRawParameterValue(barIds[i])->load();
 
     const float doppler = apvts.getRawParameterValue("doppler")->load();
     const float spread = apvts.getRawParameterValue("spread")->load();
@@ -362,7 +476,7 @@ void RotarySpeakerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
     preHpf.setCutoffFrequency(isPreAmp ? (76.0f - organ * 24.0f) : (48.0f - organ * 16.0f));
     // Hammond B3 / tonewheel contour: singing midrange bark while keeping drawbar top open
-    hammondBarkFilter.setCutoffFrequency(5600.0f - organ * 1650.0f);
+    hammondBarkFilter.setCutoffFrequency(8000.0f - organ * 2000.0f);
     cabHpf.setCutoffFrequency(isPreAmp ? 75.0f : 50.0f);
     cabLpf.setCutoffFrequency(cabTone * (1.0f - organ * 0.10f));
 
@@ -455,19 +569,10 @@ void RotarySpeakerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         float rawIn = 0.5f * (left[i] + right[i]);
 
-        // Hammond tonewheel drawbar harmonic shaping + singing midrange contour
-        if (organ > 0.005f || d16 > 0.01f || d4 > 0.01f || d2_23 > 0.01f || d2 > 0.01f)
-        {
-            const float drawn = applyHammondDrawbars(rawIn, prevMonoSample, subFlipState,
-                                                     d16, d8, d4, d2_23, d2, organ);
-            prevMonoSample = rawIn;
-            const float barked = hammondBarkFilter.processSample(0, drawn);
-            rawIn = drawn * (1.0f - organ * 0.45f) + barked * (organ * 0.45f);
-        }
-        else
-        {
-            prevMonoSample = rawIn;
-        }
+        // Hammond drawbar tone and harmonics, then a gentle contour
+        const float drawn = processDrawbars(rawIn, bars, organ);
+        const float barked = hammondBarkFilter.processSample(0, drawn);
+        rawIn = drawn * (1.0f - organ * 0.45f) + barked * (organ * 0.45f);
 
         const float drumIn = xoverLow.processSample(0, rawIn);
         const float hornIn = xoverHigh.processSample(0, rawIn);
@@ -545,7 +650,7 @@ void RotarySpeakerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             const float* data = buffer.getReadPointer(ch);
             for (int n = 0; n < numSamples; ++n)
             {
-                const float band = std::abs(mudDetectorBand[static_cast<size_t>(ch)].processSample(ch, data[n]));
+                const float band = std::abs(mudDetectorBand[static_cast<size_t>(ch)].processSample(0, data[n]));
                 if (band > peakMud) peakMud = band;
             }
         }
@@ -553,7 +658,9 @@ void RotarySpeakerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const float coeff = peakMud > mudEnvelope ? 0.25f : 0.03f;
         mudEnvelope += (peakMud - mudEnvelope) * coeff;
         const float envDb = juce::Decibels::gainToDecibels(std::max(mudEnvelope, 1.0e-5f), -80.0f) + 80.0f;
-        updateDemudderAndHighsFilters(demudderVal, highsVal, envDb * 0.25f);
+        auto value = [this](const char* id) { return apvts.getRawParameterValue(id)->load(); };
+        updateDemudderAndHighsFilters(demudderVal, highsVal, envDb * 0.25f, value("demud_freq"),
+                                      value("demud_q"), value("highs_freq"), value("highs_q"));
 
         for (int ch = 0; ch < numCh; ++ch)
         {

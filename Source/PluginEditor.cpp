@@ -335,12 +335,54 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     setupKnob(knobs[18], "demudder",   "DEMUDDER");
     setupKnob(knobs[19], "highs_tone", "HIGHS / TONE");
 
-    // Hammond Drawbars (16', 8', 4', 2 2/3', 2')
-    setupDrawbar(drawbars[0], "db_16",   "16'",  juce::Colour(0xffe3a94f));
-    setupDrawbar(drawbars[1], "db_8",    "8'",   juce::Colour(0xffe3a94f));
-    setupDrawbar(drawbars[2], "db_4",    "4'",   juce::Colour(0xffe9f2ff));
-    setupDrawbar(drawbars[3], "db_2_23", juce::String::fromUTF8("2\xe2\x85\x94'"),  juce::Colour(0xffe9f2ff));
-    setupDrawbar(drawbars[4], "db_2",    "2'",   kCyan);
+    // Tone focus knobs under Demudder and Highs
+    setupKnob(knobs[20], "demud_freq", "FREQ", " Hz");
+    setupKnob(knobs[21], "demud_q",    "Q");
+    setupKnob(knobs[22], "highs_freq", "FREQ", " Hz");
+    setupKnob(knobs[23], "highs_q",    "Q");
+    for (size_t i = 20; i < 24; ++i)
+    {
+        knobs[i].slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 14);
+        knobs[i].label.setFont(spaced(8.5f, 0.08f));
+    }
+
+    presetLabel.setText("PRESET", juce::dontSendNotification);
+    presetLabel.setFont(spaced(9.5f, 0.14f));
+    presetLabel.setColour(juce::Label::textColourId, kGold);
+    addAndMakeVisible(presetLabel);
+    addAndMakeVisible(presetBox);
+    refreshPresetList();
+    presetBox.setTextWhenNothingSelected(audioProcessor.getPresetName());
+    presetBox.onChange = [this]
+    {
+        const int id = presetBox.getSelectedId();
+        if (id == 1)
+            audioProcessor.resetToDefaults();
+        else if (id > 1 && ! audioProcessor.loadPreset(presetFiles[id - 2]))
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset",
+                                                   "That file could not be loaded.");
+        shownPreset.clear(); // timer refreshes the shown name
+    };
+    for (auto* button : { &saveButton, &loadButton })
+    {
+        button->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff16215f));
+        button->setColour(juce::TextButton::textColourOffId, kIce);
+        addAndMakeVisible(button);
+    }
+    saveButton.onClick = [this] { choosePresetFile(true); };
+    loadButton.onClick = [this] { choosePresetFile(false); };
+
+    // Hammond Drawbars
+    const juce::Colour brown(0xffe3a94f), white(0xffe9f2ff);
+    setupDrawbar(drawbars[0], "db_16",   "16'", brown);
+    setupDrawbar(drawbars[1], "db_5_13", juce::String::fromUTF8("5\xe2\x85\x93'"), brown);
+    setupDrawbar(drawbars[2], "db_8",    "8'", white);
+    setupDrawbar(drawbars[3], "db_4",    "4'", white);
+    setupDrawbar(drawbars[4], "db_2_23", juce::String::fromUTF8("2\xe2\x85\x94'"), kCyan);
+    setupDrawbar(drawbars[5], "db_2",    "2'", white);
+    setupDrawbar(drawbars[6], "db_1_35", juce::String::fromUTF8("1\xe2\x85\x97'"), kCyan);
+    setupDrawbar(drawbars[7], "db_1_13", juce::String::fromUTF8("1\xe2\x85\x93'"), kCyan);
+    setupDrawbar(drawbars[8], "db_1",    "1'", white);
 
     placementLabel.setText("PLACEMENT", juce::dontSendNotification);
     placementLabel.setJustificationType(juce::Justification::centredLeft);
@@ -366,7 +408,7 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     speedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "speed_mode", speedBox);
 
-    setSize(1020, 730);
+    setSize(1020, 784);
     startTimerHz(30);
 }
 
@@ -387,7 +429,94 @@ void RotarySpeakerAudioProcessorEditor::timerCallback()
         drawbars[d].valueLabel.setText(juce::String(pct) + "%", juce::dontSendNotification);
     }
 
+    if (const auto name = audioProcessor.getPresetName(); name != shownPreset)
+    {
+        shownPreset = name;
+        presetBox.setSelectedId(0, juce::dontSendNotification);
+        presetBox.setTextWhenNothingSelected(name);
+        presetBox.repaint();
+    }
+
     repaint();
+}
+
+void RotarySpeakerAudioProcessorEditor::refreshPresetList()
+{
+    presetBox.clear(juce::dontSendNotification);
+    presetBox.addItem("Default", 1);
+    presetFiles = RotarySpeakerAudioProcessor::getPresetFolder().findChildFiles(
+        juce::File::findFiles, false, juce::String("*") + RotarySpeakerAudioProcessor::presetExtension);
+    presetFiles.sort();
+    for (int i = 0; i < presetFiles.size(); ++i)
+        presetBox.addItem(presetFiles[i].getFileNameWithoutExtension(), i + 2);
+    shownPreset.clear();
+}
+
+void RotarySpeakerAudioProcessorEditor::choosePresetFile(bool saving)
+{
+    const auto folder = RotarySpeakerAudioProcessor::getPresetFolder();
+    folder.createDirectory();
+    const juce::String ext(RotarySpeakerAudioProcessor::presetExtension);
+
+    fileChooser = std::make_unique<juce::FileChooser>(saving ? "Save preset" : "Load preset",
+        saving ? folder.getChildFile("My Preset" + ext) : folder, "*" + ext);
+
+    const int flags = juce::FileBrowserComponent::canSelectFiles
+        | (saving ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
+                  : juce::FileBrowserComponent::openMode);
+
+    juce::Component::SafePointer<RotarySpeakerAudioProcessorEditor> safe(this);
+    fileChooser->launchAsync(flags, [safe, saving, ext](const juce::FileChooser& chooser)
+    {
+        auto file = chooser.getResult();
+        if (safe == nullptr || file == juce::File())
+            return;
+
+        const bool ok = saving ? safe->audioProcessor.savePreset(file.withFileExtension(ext))
+                               : safe->audioProcessor.loadPreset(file);
+        if (! ok)
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset",
+                saving ? "The preset could not be saved." : "That file could not be loaded.");
+        safe->refreshPresetList();
+    });
+}
+
+void RotarySpeakerAudioProcessorEditor::drawMicSpread(juce::Graphics& g, juce::Rectangle<float> area, float spread) const
+{
+    const float cx = area.getCentreX();
+    const float sourceY = area.getBottom() - 5.0f;
+    const float micY = area.getY() + 9.0f;
+    const float offset = 7.0f + spread * (area.getWidth() * 0.5f - 22.0f);
+
+    g.setColour(kInk.withAlpha(0.70f));
+    g.fillRoundedRectangle(area, 8.0f);
+    g.setColour(kGold.withAlpha(0.35f));
+    g.drawRoundedRectangle(area, 8.0f, 1.0f);
+
+    for (const float side : { -1.0f, 1.0f })
+    {
+        const juce::Point<float> mic(cx + side * offset, micY);
+        g.setColour(kCyan.withAlpha(0.35f));
+        g.drawLine(cx, sourceY, mic.x, mic.y, 1.0f);
+
+        // handle points away from the source, round head faces it
+        const auto dir = (mic - juce::Point<float>(cx, sourceY));
+        const auto unit = dir / std::max(1.0f, dir.getDistanceFromOrigin());
+        g.setColour(kIce);
+        g.drawLine({ mic, mic + unit * 8.0f }, 2.6f);
+        g.setColour(kCyan);
+        g.fillEllipse(mic.x - 3.5f, mic.y - 3.5f, 7.0f, 7.0f);
+
+        g.setColour(kGold);
+        g.setFont(spaced(8.0f, 0.0f));
+        g.drawText(side < 0.0f ? "L" : "R",
+                   juce::Rectangle<float>(side < 0.0f ? area.getX() + 4.0f : area.getRight() - 14.0f,
+                                          area.getBottom() - 13.0f, 10.0f, 10.0f),
+                   juce::Justification::centred);
+    }
+
+    g.setColour(kGold);
+    g.fillEllipse(cx - 4.0f, sourceY - 4.0f, 8.0f, 8.0f);
 }
 
 void RotarySpeakerAudioProcessorEditor::setupKnob(KnobSlot& slot, const juce::String& paramId,
@@ -584,24 +713,24 @@ void RotarySpeakerAudioProcessorEditor::bakeStaticLayer(float scale)
 
     // title: "VINTAGE" in ice, "ROTARY" in champagne
     {
-        const juce::Font tf(spaced(23.0f, 0.18f));
+        const juce::Font tf(spaced(21.0f, 0.12f));
         juce::GlyphArrangement ga;
-        ga.addLineOfText(tf, "VINTAGE ", 0.0f, 0.0f);
+        ga.addLineOfText(tf, "HAMMOND ", 0.0f, 0.0f);
         const float vw = ga.getBoundingBox(0, -1, true).getWidth();
 
         const float tx = 170.0f, ty = 17.0f;
         g.setFont(tf);
         g.setColour(juce::Colours::black.withAlpha(0.55f));
-        g.drawText("VINTAGE", juce::Rectangle<float>(tx + 1.5f, ty + 2.0f, 300.0f, 30.0f), juce::Justification::centredLeft);
+        g.drawText("HAMMOND", juce::Rectangle<float>(tx + 1.5f, ty + 2.0f, 300.0f, 30.0f), juce::Justification::centredLeft);
         g.drawText("ROTARY",  juce::Rectangle<float>(tx + vw + 1.5f, ty + 2.0f, 300.0f, 30.0f), juce::Justification::centredLeft);
         g.setColour(kIce);
-        g.drawText("VINTAGE", juce::Rectangle<float>(tx, ty, 300.0f, 30.0f), juce::Justification::centredLeft);
+        g.drawText("HAMMOND", juce::Rectangle<float>(tx, ty, 300.0f, 30.0f), juce::Justification::centredLeft);
         g.setColour(kGold);
         g.drawText("ROTARY",  juce::Rectangle<float>(tx + vw, ty, 300.0f, 30.0f), juce::Justification::centredLeft);
 
         g.setFont(spaced(8.5f, 0.14f));
         g.setColour(kCyan.withAlpha(0.85f));
-        g.drawText(juce::String::fromUTF8("12AX7 TUBE  \xe2\x80\xa2  HAMMOND  \xe2\x80\xa2  ROTOR"), juce::Rectangle<float>(tx + 1.0f, 49.0f, 240.0f, 14.0f),
+        g.drawText(juce::String::fromUTF8("VULE AUDIO  \xe2\x80\xa2  TUBE  \xe2\x80\xa2  ROTOR"), juce::Rectangle<float>(tx + 1.0f, 49.0f, 240.0f, 14.0f),
                    juce::Justification::centredLeft);
     }
 
@@ -618,8 +747,8 @@ void RotarySpeakerAudioProcessorEditor::bakeStaticLayer(float scale)
 
     // --- main deck ---------------------------------------------------------------------------
     drawGlassPanel(g, deckBounds.toFloat(), 12.0f, kNavy, 0.20f, kGold);
-    drawDivider(g, 216.0f, static_cast<float>(deckBounds.getX()) + 14.0f, static_cast<float>(deckBounds.getRight()) - 14.0f);
-    drawDivider(g, 631.0f, static_cast<float>(deckBounds.getX()) + 14.0f, static_cast<float>(deckBounds.getRight()) - 14.0f);
+    drawDivider(g, 246.0f, static_cast<float>(deckBounds.getX()) + 14.0f, static_cast<float>(deckBounds.getRight()) - 14.0f);
+    drawDivider(g, 700.0f, static_cast<float>(deckBounds.getX()) + 14.0f, static_cast<float>(deckBounds.getRight()) - 14.0f);
 
     // --- Hammond drawbar section ------------------------------------------------------------
     if (!hammondSectionBounds.isEmpty())
@@ -878,6 +1007,8 @@ void RotarySpeakerAudioProcessorEditor::paint(juce::Graphics& g)
     drawRotorMeter(g, drumMeterBounds.toFloat(), audioProcessor.uiDrumAngle.load(), "DRUM",
                    audioProcessor.uiDrumSpeed.load(), kCyan);
 
+    drawMicSpread(g, micSpreadBounds.toFloat(), audioProcessor.apvts.getRawParameterValue("spread")->load());
+
     if (!speakerMotifBounds.isEmpty())
         drawSpeakerCabinetMotif(g, speakerMotifBounds.toFloat(), animPhase);
 }
@@ -887,7 +1018,12 @@ void RotarySpeakerAudioProcessorEditor::resized()
     staticLayer = juce::Image(); // re-bake at next paint
 
     headerBounds    = { 42, 8, 936, 74 };
-    deckBounds      = { 42, 94, 936, 632 };
+    deckBounds      = { 42, 124, 936, 652 };
+
+    presetLabel.setBounds(250, 89, 64, 28);
+    presetBox.setBounds(318, 89, 290, 28);
+    saveButton.setBounds(620, 89, 70, 28);
+    loadButton.setBounds(698, 89, 70, 28);
     hornMeterBounds = { 724, 18, 118, 64 };
     drumMeterBounds = { 850, 18, 118, 64 };
 
@@ -897,10 +1033,10 @@ void RotarySpeakerAudioProcessorEditor::resized()
     speedLabel.setBounds(540, 24, 114, 14);
     speedBox.setBounds(540, 41, 114, 28);
 
-    auto area = getLocalBounds().reduced(52, 104);
+    juce::Rectangle<int> area(52, 134, 916, 567);
     const int topOrder[10] = { 0, 1, 2, 3, 4, 17, 5, 6, 7, 8 };
     auto topRow = area.removeFromTop(110);
-    auto lowerArea = area.reduced(0, 4);
+    auto lowerArea = area.withTrimmedTop(4);
 
     const int topW = topRow.getWidth() / 10;
     for (int idx : topOrder)
@@ -926,7 +1062,7 @@ void RotarySpeakerAudioProcessorEditor::resized()
     const int dbW = hInner.getWidth() / static_cast<int>(drawbars.size());
     for (size_t d = 0; d < drawbars.size(); ++d)
     {
-        auto slotArea = hInner.removeFromLeft(dbW).reduced(3, 0);
+        auto slotArea = hInner.removeFromLeft(dbW).reduced(1, 0);
         drawbars[d].label.setBounds(slotArea.removeFromTop(17));
         drawbars[d].valueLabel.setBounds(slotArea.removeFromBottom(16));
         drawbars[d].slider.setBounds(slotArea);
@@ -934,8 +1070,8 @@ void RotarySpeakerAudioProcessorEditor::resized()
 
     // Right side: Crossover, Doppler, Mic Spread, Horn/Drum
     auto rightTop = lowerArea.removeFromTop(126);
-    lowerArea.removeFromTop(24);
-    auto rightMidRow = lowerArea.removeFromTop(136);
+    lowerArea.removeFromTop(32);
+    auto rightMidRow = lowerArea.removeFromTop(120);
     auto rightBot = lowerArea;
 
     const int rTopW = rightTop.getWidth() / 4;
@@ -948,6 +1084,9 @@ void RotarySpeakerAudioProcessorEditor::resized()
         slot.slider.setBounds(cell.withTop(lblArea.getBottom() + 1));
     }
 
+    const auto spreadKnob = knobs[12].slider.getBounds();
+    micSpreadBounds = { spreadKnob.getX(), spreadKnob.getBottom() + 2, spreadKnob.getWidth(), 32 };
+
     const int rMidW = rightMidRow.getWidth() / 3;
     for (int i = 0; i < 3; ++i)
     {
@@ -958,18 +1097,26 @@ void RotarySpeakerAudioProcessorEditor::resized()
         slot.slider.setBounds(cell.withTop(lblArea.getBottom() + 2));
     }
 
-    auto extraRow = rightBot.removeFromTop(104);
-    const int extraIndices[2] = { 18, 19 };
-    const int extraW = extraRow.getWidth() / 2;
-    for (int idx : extraIndices)
+    // Demudder | Highs: main knob with its Freq and Q knobs below
+    const int extraW = rightBot.getWidth() / 2;
+    for (size_t column = 0; column < 2; ++column)
     {
-        auto cell = extraRow.removeFromLeft(extraW).reduced(6, 2);
-        auto& slot = knobs[static_cast<size_t>(idx)];
-        auto lblArea = cell.removeFromTop(15);
-        slot.label.setBounds(lblArea);
-        slot.slider.setBounds(cell.withTop(lblArea.getBottom() + 1));
+        auto cell = rightBot.removeFromLeft(extraW).reduced(2, 0);
+        auto& main = knobs[18 + column];
+        main.label.setBounds(cell.removeFromTop(14));
+        main.slider.setBounds(cell.removeFromTop(80));
+
+        cell.removeFromTop(2);
+        const int halfW = cell.getWidth() / 2;
+        for (size_t i = 0; i < 2; ++i)
+        {
+            auto half = cell.removeFromLeft(halfW);
+            auto& slot = knobs[20 + column * 2 + i];
+            slot.label.setBounds(half.removeFromTop(11));
+            slot.slider.setBounds(half.removeFromTop(63));
+        }
     }
 
     // Rotary-cabinet visualiser spans the bottom of the deck
-    speakerMotifBounds = { 52, 638, 916, 80 };
+    speakerMotifBounds = { 52, 706, 916, 64 };
 }

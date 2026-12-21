@@ -39,6 +39,14 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    // Presets (message thread only)
+    static juce::File getPresetFolder();
+    static constexpr const char* presetExtension = ".vulepreset";
+    bool savePreset(const juce::File& file);
+    bool loadPreset(const juce::File& file);
+    void resetToDefaults();
+    juce::String getPresetName() const;
+
     void armMidiLearn(const juce::String& paramId);
 void cancelMidiLearn();
 bool isMidiLearning() const { return midiLearnTarget.load() != nullptr; }
@@ -70,6 +78,13 @@ std::map<juce::String, int> paramToCc;
 
     juce::dsp::StateVariableTPTFilter<float> preHpf;
     juce::dsp::StateVariableTPTFilter<float> hammondBarkFilter;
+
+    // Nine-drawbar tone section: one tone band plus one generated harmonic per bar
+    static constexpr size_t numDrawbars = 9;
+    std::array<juce::dsp::StateVariableTPTFilter<float>, numDrawbars> drawbarBands;
+    juce::dsp::StateVariableTPTFilter<float> exciterLpf, subLpf, harmonicHpf;
+    float exciterEnv = 0.0f, prevExciter = 0.0f, envRelease = 0.999f;
+    float processDrawbars(float x, const std::array<float, numDrawbars>& bars, float organAmt);
     juce::dsp::StateVariableTPTFilter<float> cabHpf;
     juce::dsp::StateVariableTPTFilter<float> cabLpf;
 
@@ -130,9 +145,9 @@ std::map<juce::String, int> paramToCc;
     float lastXoverHz = 800.0f;
     float sagEnv = 0.0f;
     float subFlipState = 1.0f;
-    float prevMonoSample = 0.0f;
 
-        void updateDemudderAndHighsFilters(float demudderAmt, float highsAmt, float envDb);
+        void updateDemudderAndHighsFilters(float demudderAmt, float highsAmt, float envDb,
+                                   float mudFreq, float mudQ, float highsFreq, float highsQ);
 std::array<juce::dsp::IIR::Filter<float>, 2> demudderFilter;
 std::array<juce::dsp::IIR::Filter<float>, 2> highsToneFilter;
 std::array<juce::dsp::StateVariableTPTFilter<float>, 2> mudDetectorBand;
@@ -140,6 +155,7 @@ float mudEnvelope = 0.0f;
 float lastDemudderVal = -1.0f;
 float lastHighsVal = -1.0f;
 float lastDynCutDb = -999.0f;
+std::array<float, 4> lastToneShape { -1.0f, -1.0f, -1.0f, -1.0f };
 
 JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RotarySpeakerAudioProcessor)
 };

@@ -79,11 +79,23 @@ private:
     void drawRotorMeter(juce::Graphics& g, juce::Rectangle<float> area, float angleRad,
                         const juce::String& title, float hz, juce::Colour accent) const;
 
+    void refreshPresetList();
+    void choosePresetFile(bool saving);
+    void drawMicSpread(juce::Graphics& g, juce::Rectangle<float> area, float spread) const;
+
+    juce::Label presetLabel;
+    juce::ComboBox presetBox;
+    juce::TextButton saveButton { "SAVE" }, loadButton { "LOAD" };
+    juce::Array<juce::File> presetFiles;
+    std::unique_ptr<juce::FileChooser> fileChooser;
+    juce::String shownPreset;
+    juce::Rectangle<int> micSpreadBounds;
+
     RotarySpeakerAudioProcessor& audioProcessor;
     VintageRotaryLookAndFeel vintageLnf;
 
-    std::array<KnobSlot, 20> knobs;
-    std::array<DrawbarSlot, 5> drawbars;
+    std::array<KnobSlot, 24> knobs;
+    std::array<DrawbarSlot, 9> drawbars;
 
     juce::Rectangle<int> headerBounds, deckBounds, hammondSectionBounds, speakerMotifBounds,
                          hornMeterBounds, drumMeterBounds;
