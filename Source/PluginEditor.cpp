@@ -350,18 +350,32 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
     presetLabel.setFont(spaced(9.5f, 0.14f));
     presetLabel.setColour(juce::Label::textColourId, kGold);
     addAndMakeVisible(presetLabel);
-    addAndMakeVisible(presetBox);
-    refreshPresetList();
-    presetBox.setTextWhenNothingSelected(audioProcessor.getPresetName());
-    presetBox.onChange = [this]
+    // Preset menu: the preset folder is only read when the menu is opened (never while the window is created)
+    presetButton.setButtonText(audioProcessor.getPresetName());
+    presetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff16215f));
+    presetButton.setColour(juce::TextButton::textColourOffId, kIce);
+    addAndMakeVisible(presetButton);
+    presetButton.onClick = [this]
     {
-        const int id = presetBox.getSelectedId();
-        if (id == 1)
-            audioProcessor.resetToDefaults();
-        else if (id > 1 && ! audioProcessor.loadPreset(presetFiles[id - 2]))
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset",
-                                                   "That file could not be loaded.");
-        shownPreset.clear(); // timer refreshes the shown name
+        refreshPresetList();
+        juce::PopupMenu menu;
+        menu.addItem(1, "Default");
+        menu.addSeparator();
+        for (int i = 0; i < presetFiles.size(); ++i)
+            menu.addItem(i + 2, presetFiles[i].getFileNameWithoutExtension());
+
+        juce::Component::SafePointer<RotarySpeakerAudioProcessorEditor> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton), [safe](int id)
+        {
+            if (safe == nullptr || id == 0)
+                return;
+            if (id == 1)
+                safe->audioProcessor.resetToDefaults();
+            else if (! safe->audioProcessor.loadPreset(safe->presetFiles[id - 2]))
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset",
+                                                       "That file could not be loaded.");
+            safe->shownPreset.clear();
+        });
     };
     orderBox.addItemList({ "TUBE > ORGAN", "ORGAN > TUBE" }, 1);
     eqPosBox.addItemList({ "EQ: POST ROTARY", "EQ: PRE TUBE" }, 1);
@@ -444,9 +458,7 @@ void RotarySpeakerAudioProcessorEditor::timerCallback()
     if (const auto name = audioProcessor.getPresetName(); name != shownPreset)
     {
         shownPreset = name;
-        presetBox.setSelectedId(0, juce::dontSendNotification);
-        presetBox.setTextWhenNothingSelected(name);
-        presetBox.repaint();
+        presetButton.setButtonText(name);
     }
 
     repaint();
@@ -454,13 +466,9 @@ void RotarySpeakerAudioProcessorEditor::timerCallback()
 
 void RotarySpeakerAudioProcessorEditor::refreshPresetList()
 {
-    presetBox.clear(juce::dontSendNotification);
-    presetBox.addItem("Default", 1);
     presetFiles = RotarySpeakerAudioProcessor::getPresetFolder().findChildFiles(
         juce::File::findFiles, false, juce::String("*") + RotarySpeakerAudioProcessor::presetExtension);
     presetFiles.sort();
-    for (int i = 0; i < presetFiles.size(); ++i)
-        presetBox.addItem(presetFiles[i].getFileNameWithoutExtension(), i + 2);
     shownPreset.clear();
 }
 
@@ -1033,7 +1041,7 @@ void RotarySpeakerAudioProcessorEditor::resized()
     deckBounds      = { 42, 124, 936, 652 };
 
     presetLabel.setBounds(250, 89, 64, 28);
-    presetBox.setBounds(318, 89, 230, 28);
+    presetButton.setBounds(318, 89, 230, 28);
     saveButton.setBounds(554, 89, 58, 28);
     loadButton.setBounds(618, 89, 58, 28);
     orderBox.setBounds(692, 89, 132, 28);

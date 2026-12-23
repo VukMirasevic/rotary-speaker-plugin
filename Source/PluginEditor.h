@@ -84,7 +84,7 @@ private:
     void drawMicSpread(juce::Graphics& g, juce::Rectangle<float> area, float spread) const;
 
     juce::Label presetLabel;
-    juce::ComboBox presetBox;
+    juce::TextButton presetButton;
     juce::ComboBox orderBox, eqPosBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> orderAttachment, eqPosAttachment;
     juce::TextButton saveButton { "SAVE" }, loadButton { "LOAD" };
