@@ -363,6 +363,18 @@ RotarySpeakerAudioProcessorEditor::RotarySpeakerAudioProcessorEditor(RotarySpeak
                                                    "That file could not be loaded.");
         shownPreset.clear(); // timer refreshes the shown name
     };
+    orderBox.addItemList({ "TUBE > ORGAN", "ORGAN > TUBE" }, 1);
+    eqPosBox.addItemList({ "EQ: POST ROTARY", "EQ: PRE TUBE" }, 1);
+    orderBox.setTooltip("Order of the Tube Drive and Hammond sections");
+    eqPosBox.setTooltip("Demudder and Highs/Tone: after the rotary, or before the tube stage");
+    for (auto* box : { &orderBox, &eqPosBox })
+    {
+        box->setColour(juce::ComboBox::textColourId, kIce);
+        addAndMakeVisible(box);
+    }
+    orderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "order", orderBox);
+    eqPosAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "eq_pos", eqPosBox);
+
     for (auto* button : { &saveButton, &loadButton })
     {
         button->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff16215f));
@@ -1021,9 +1033,11 @@ void RotarySpeakerAudioProcessorEditor::resized()
     deckBounds      = { 42, 124, 936, 652 };
 
     presetLabel.setBounds(250, 89, 64, 28);
-    presetBox.setBounds(318, 89, 290, 28);
-    saveButton.setBounds(620, 89, 70, 28);
-    loadButton.setBounds(698, 89, 70, 28);
+    presetBox.setBounds(318, 89, 230, 28);
+    saveButton.setBounds(554, 89, 58, 28);
+    loadButton.setBounds(618, 89, 58, 28);
+    orderBox.setBounds(692, 89, 132, 28);
+    eqPosBox.setBounds(830, 89, 148, 28);
     hornMeterBounds = { 724, 18, 118, 64 };
     drumMeterBounds = { 850, 18, 118, 64 };
 

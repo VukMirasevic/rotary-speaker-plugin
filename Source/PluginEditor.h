@@ -85,6 +85,8 @@ private:
 
     juce::Label presetLabel;
     juce::ComboBox presetBox;
+    juce::ComboBox orderBox, eqPosBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> orderAttachment, eqPosAttachment;
     juce::TextButton saveButton { "SAVE" }, loadButton { "LOAD" };
     juce::Array<juce::File> presetFiles;
     std::unique_ptr<juce::FileChooser> fileChooser;

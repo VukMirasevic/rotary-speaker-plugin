@@ -79,12 +79,17 @@ std::map<juce::String, int> paramToCc;
     juce::dsp::StateVariableTPTFilter<float> preHpf;
     juce::dsp::StateVariableTPTFilter<float> hammondBarkFilter;
 
-    // Nine-drawbar tone section: one tone band plus one generated harmonic per bar
+    // Hammond section: nine drawbar bells + "bark" bell in series, then tonewheel-style saturation
     static constexpr size_t numDrawbars = 9;
-    std::array<juce::dsp::StateVariableTPTFilter<float>, numDrawbars> drawbarBands;
-    juce::dsp::StateVariableTPTFilter<float> exciterLpf, subLpf, harmonicHpf;
-    float exciterEnv = 0.0f, prevExciter = 0.0f, envRelease = 0.999f;
-    float processDrawbars(float x, const std::array<float, numDrawbars>& bars, float organAmt);
+    std::array<juce::dsp::IIR::Filter<float>, numDrawbars + 1> organEq;
+    std::array<float, numDrawbars + 1> lastOrganEq {};
+    juce::dsp::StateVariableTPTFilter<float> harmonicHpf;
+    float processOrgan(float x, float organAmt, float satGain, float satBias, float comp);
+    void updateOrganEq(const std::array<float, numDrawbars>& bars, float organAmt);
+    void applyOrgan(juce::AudioBuffer<float>& buffer, const std::array<float, numDrawbars>& bars, float organAmt);
+    void applyToneEq(juce::AudioBuffer<float>& buffer);
+    std::array<float, 2> gritLp { 0.0f, 0.0f };
+    juce::AudioBuffer<float> wetBuffer;
     juce::dsp::StateVariableTPTFilter<float> cabHpf;
     juce::dsp::StateVariableTPTFilter<float> cabLpf;
 
@@ -144,7 +149,6 @@ std::map<juce::String, int> paramToCc;
     float currentDrumHz = 0.69f;
     float lastXoverHz = 800.0f;
     float sagEnv = 0.0f;
-    float subFlipState = 1.0f;
 
         void updateDemudderAndHighsFilters(float demudderAmt, float highsAmt, float envDb,
                                    float mudFreq, float mudQ, float highsFreq, float highsQ);
